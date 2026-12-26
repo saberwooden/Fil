@@ -18,7 +18,11 @@ const ICON = {
   fork: 'M4 12h6M10 12c4 0 3-6 9-6M10 12c4 0 3 6 9 6', cond: 'M12 4l8 8-8 8-8-8zM12 9v3.5M12 15.5h.01', bub: 'M4 11a7 6 0 0 1 14 0 7 6 0 0 1-10 5l-3 1 .7-2.6A6 6 0 0 1 4 11M19 18.5h.01M21 21h.01', text: 'M5 6h14M5 11h14M5 16h8',
 };
 function icon(n) { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(NS, 'path'); p.setAttribute('d', ICON[n]); if (n === 'more' || n === 'list') p.setAttribute('stroke-width', '2.6'); s.append(p); return s; }
-let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2200); }
+let toastT; function toast(m, act, fn) {
+  const t = $('#toast'), hide = () => t.classList.remove('on', 'tap');
+  t.replaceChildren(m); if (act) t.append(h('button', { onclick: () => { hide(); fn(); } }, act));
+  t.classList.add('on'); t.classList.toggle('tap', !!act); clearTimeout(toastT); toastT = setTimeout(hide, act ? 6000 : 2200);
+}
 
 /* ---------- Données, sauvegarde, annulation ---------- */
 const KEY = 'fil-projet', IDX = 'fil-index';
@@ -163,6 +167,7 @@ function buildPlan() {
     h('div.pill.zoom', null,
       h('button', { onclick: fit, 'aria-label': 'Tout voir' }, icon('fit')),
       h('button', { onclick: () => { W.layout(P, fileId); commit(); home(); toast('Nœuds rangés'); }, 'aria-label': 'Ranger les nœuds' }, icon('tidy'))),
+    h('div', { id: 'bin', hidden: true }, icon('trash'), 'Supprimer'),
     h('button', { id: 'fab', onclick: () => { const r = stage.getBoundingClientRect(); addMenu(toWorld(r.width / 2, r.height / 2), true); }, 'aria-label': 'Ajouter un nœud' }, icon('plus')));
   gestures(); drawPlan();
 }
@@ -250,19 +255,23 @@ function gestures() {
   const pts = new Map(); let mode = null, st = null, lpT = 0;
   const at = e => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   const stopLP = () => { clearTimeout(lpT); lpT = 0; };
+  const bin = $('#bin'), overBin = e => { const b = bin.getBoundingClientRect(); return e.clientX > b.left - 14 && e.clientX < b.right + 14 && e.clientY > b.top - 14; };
   const under = e => { const el = document.elementFromPoint(e.clientX, e.clientY); const c = el && el.closest('.card'); return c && c.dataset.id; };
   stage.addEventListener('pointerdown', e => {
     if (e.button) return;
     const p = at(e); pts.set(e.pointerId, p); try { stage.setPointerCapture(e.pointerId); } catch (x) {}
     if (pts.size === 2) {
-      stopLP(); if (mode === 'link') $('#dragw').setAttribute('d', ''); if (mode === 'move') { st.n.x = st.nx; st.n.y = st.ny; drawPlan(); }
+      stopLP(); if (mode === 'link') $('#dragw').setAttribute('d', ''); if (mode === 'move') { st.n.x = st.nx; st.n.y = st.ny; bin.hidden = true; drawPlan(); }
       const [a, b] = [...pts.values()]; mode = 'pinch'; st = { d: Math.hypot(a.x - b.x, a.y - b.y), z: cam.z, w: toWorld((a.x + b.x) / 2, (a.y + b.y) / 2) }; return;
     }
     if (pts.size > 2) return;
     const card = e.target.closest('.card'), knob = e.target.closest('[data-knob]'), hd = e.target.closest('.hd'), mid = e.target.closest('.mid');
     st = { p, cx: cam.x, cy: cam.y, moved: false, id: card && card.dataset.id, card, key: (knob && knob.dataset.knob) || (e.target.closest('.stub') && e.target.closest('.prt').dataset.port), mid };
     if (knob) mode = 'link'; else if (hd) { mode = 'move'; st.n = node(st.id); st.nx = st.n.x; st.ny = st.n.y; } else mode = 'pan';
-    if (!card && !mid) lpT = setTimeout(() => { if (mode === 'pan' && !st.moved) { mode = null; addMenu(toWorld(p.x, p.y)); } }, 480);
+    if (!mid && !knob && !st.key) lpT = setTimeout(() => {
+      if (st.moved || (mode !== 'pan' && mode !== 'move')) return;
+      mode = null; st.id ? nodeMenu(node(st.id), true) : addMenu(toWorld(p.x, p.y));
+    }, 480);
   });
   stage.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId)) return;
@@ -277,7 +286,7 @@ function gestures() {
     if (!st.moved && Math.hypot(dx, dy) < 8) return;
     st.moved = true; stopLP();
     if (mode === 'pan') { cam.x = st.cx + dx; cam.y = st.cy + dy; applyCam(); }
-    else if (mode === 'move') { st.n.x = Math.round(st.nx + dx / cam.z); st.n.y = Math.round(st.ny + dy / cam.z); st.card.classList.add('lift'); st.card.style.left = st.n.x + 'px'; st.card.style.top = st.n.y + 'px'; drawWires(); }
+    else if (mode === 'move') { st.n.x = Math.round(st.nx + dx / cam.z); st.n.y = Math.round(st.ny + dy / cam.z); st.card.classList.add('lift'); bin.hidden = false; const o = overBin(e); bin.classList.toggle('hot', o); st.card.classList.toggle('doomed', o); st.card.style.left = st.n.x + 'px'; st.card.style.top = st.n.y + 'px'; drawWires(); }
     else if (mode === 'link') {
       const n = node(st.id), w = toWorld(p.x, p.y);
       $('#dragw').setAttribute('d', curve(n.x + G.W, W.portY(n, st.key), w.x, w.y).d);
@@ -289,7 +298,7 @@ function gestures() {
     if (!pts.has(e.pointerId)) return;
     const p = at(e); pts.delete(e.pointerId); stopLP();
     if (mode === 'pinch') { if (!pts.size) mode = null; return; }
-    const m = mode; mode = null; if (!m || !st) return;
+    const m = mode, trash = m === 'move' && st.moved && e.type === 'pointerup' && overBin(e); mode = null; bin.hidden = true; bin.classList.remove('hot'); if (!m || !st) return;
     if (e.type === 'pointercancel') { if (m === 'move') { st.n.x = st.nx; st.n.y = st.ny; } return drawPlan(); }
     if (!st.moved) {
       if (st.mid) return portMenu(node(st.mid.dataset.from), st.mid.dataset.key, true);
@@ -297,6 +306,7 @@ function gestures() {
       if (st.id) return openEditor(st.id);
       return;
     }
+    if (trash) { st.n.x = st.nx; st.n.y = st.ny; return dropNode(st.n); }
     if (m === 'move') { st.n.x = Math.round(st.n.x / 10) * 10; st.n.y = Math.round(st.n.y / 10) * 10; commit(); drawPlan(); }
     if (m === 'link') {
       const o = under(e), n = node(st.id), key = st.key, w = toWorld(p.x, p.y);
@@ -396,7 +406,8 @@ function drawEditor(top, focus) {
     h('h2', null, 'Et ensuite'),
     h('div.seg', { role: 'tablist' }, [['next', 'Suite'], ['choix', 'Choix'], ['cond', 'Condition'], ['bulles', 'Bulles']].map(([k, t]) => h('button' + (n.exit === k ? '.on' : ''), { role: 'tab', 'aria-selected': String(n.exit === k), onclick: () => { setExit(n, k); commit(); drawEditor(); } }, t))),
     n.exit === 'next' ? destEl(n, 'main') : exitEl(n),
-    trigEl(n));
+    trigEl(n),
+    h('button.btn.danger', { style: 'margin-top:10px', onclick: () => dropNode(n) }, icon('trash'), 'Supprimer ce nœud'));
   E.replaceChildren(h('div.top', null,
     h('button', { onclick: closeEditor, 'aria-label': 'Retour au plan' }, icon('back')),
     h('input', { value: n.title, placeholder: title({ ...n, title: '' }), 'aria-label': 'Titre du nœud', enterkeyhint: 'done', onkeydown: e => { if (e.key === 'Enter') e.target.blur(); }, oninput: e => { n.title = e.target.value; commit(true); }, onchange: () => { if (n.auto) W.renameLabel(P, n, W.autoLabel(P, n)); commit(); const f = $('#lab'); if (f) f.value = n.label; } }),
@@ -407,13 +418,20 @@ function drawEditor(top, focus) {
   if (focus) { const f = body.querySelector(`[data-f="${focus}"]`); if (f) { f.focus(); f.setSelectionRange && f.setSelectionRange(f.value.length, f.value.length); } }
 }
 const redraw = focus => { commit(); drawEditor(false, focus); };
-function nodeMenu(n) {
+/** Supprime un nœud. S'il n'avait qu'une suite, ce qui menait à lui y mène directement. */
+function dropNode(n) {
+  if (openId) closeEditor();
+  const healed = W.dropNode(P, n); commit(); if (view === 'plan') drawPlan();
+  const mark = last; toast(healed ? 'Supprimé, fil recollé' : 'Nœud supprimé', 'Annuler', () => { if (last === mark) restore(undo, redo); else toast('Trop tard : utilise la flèche Annuler'); });
+}
+function nodeMenu(n, plan) {
   menu(title(n), [
-    { label: 'Lire à partir d\'ici', icon: 'play', fn: () => { closeEditor(); startPlay(n.id); } },
+    plan && { label: 'Ouvrir', icon: 'pen', fn: () => openEditor(n.id) },
+    { label: 'Lire à partir d\'ici', icon: 'play', fn: () => { if (openId) closeEditor(); startPlay(n.id); } },
     { label: 'Voir le code .wall', icon: 'text', fn: () => code(n.label, W.writeNode(P, n)) },
     { label: 'Dupliquer', icon: 'copy', fn: () => { const m = JSON.parse(JSON.stringify(n)); m.id = W.uid(); m.x += 30; m.y += W.nodeHeight(n) + 30; m.trig = null; m.auto = true; m.pre = ''; m.title = n.title ? n.title + ' (copie)' : ''; const fresh = ls => ls.forEach(l => { l.id = W.uid(); }); fresh(m.lines); m.branches.forEach(b => { b.id = W.uid(); fresh(b.lines); }); m.label = W.autoLabel(P, m); P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); } },
-    P.files.length > 1 && { label: 'Déplacer dans un autre chapitre', icon: 'go', fn: () => menu('Vers quel chapitre ?', P.files.filter(f => f.id !== n.file).map(f => ({ label: fname(f), icon: 'text', fn: () => { n.file = f.id; fileId = f.id; free(n); commit(); drawEditor(); } }))) },
-    { label: 'Supprimer ce nœud', icon: 'trash', danger: true, fn: () => { closeEditor(); W.removeNodes(P, [n.id]); commit(); toast('Nœud supprimé. Annuler : flèche en haut'); } }]);
+    P.files.length > 1 && { label: 'Déplacer dans un autre chapitre', icon: 'go', fn: () => menu('Vers quel chapitre ?', P.files.filter(f => f.id !== n.file).map(f => ({ label: fname(f), icon: 'text', fn: () => { n.file = f.id; fileId = f.id; free(n); commit(); if (openId) drawEditor(); else { buildPlan(); goTo(n); } } }))) },
+    { label: 'Supprimer ce nœud', icon: 'trash', danger: true, fn: () => dropNode(n) }]);
 }
 
 const TYPES = [['say', 'Réplique'], ['nar', 'Narration'], ['act', 'Action'], ['jalon', 'Jalon', 'Retient un fait pour plus tard', 'pen'], ['emo', 'Émotion', 'Fait bouger les axes émotionnels', 'loop'], ['wait', 'Pause', 'En secondes', 'stop'], ['tel', 'Message téléphone', 'Reçu ou envoyé', 'bub'], ['lieu', 'Changer de lieu', '', 'go'], ['call', 'Appeler un nœud', 'Le joue, puis revient ici', 'link'], ['note', 'Note pour moi', 'Commentaire, jamais affiché en jeu', 'text'], ['raw', 'Ligne .wall libre', 'Son du mur, planche, lumière, séquence…', 'text']];

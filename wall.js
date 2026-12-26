@@ -166,6 +166,18 @@ function removeNodes(p, ids, keepLabels) {
   });
 }
 
+/** Retire un nœud ; renvoie vrai si ses liens entrants ont été recollés à sa suite. */
+function dropNode(p, n) {
+  const outs = new Set(ports(n).filter(q => !(n.exit === 'bulles' && q.b && (!q.to || q.to === '@suite'))).map(q => q.to));
+  const to = outs.size === 1 ? [...outs][0] : null, next = to && to !== n.id ? to : null;
+  let k = 0; const fix = (o, key) => { if (o[key] === n.id) { o[key] = next; if (next) k++; } };
+  p.nodes.forEach(m => { if (m === n) return; fix(m, 'to'); m.branches.forEach(b => fix(b, 'to')); });
+  const t = next && isRef(next) && p.nodes.find(m => m.id === next);
+  if (t && n.trig && !t.trig) t.trig = n.trig;                      // le début de l'histoire passe au nœud suivant
+  removeNodes(p, [n.id]);
+  return k > 0;
+}
+
 /* ---------- Écriture ---------- */
 const quote = s => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/”/g, '\\”').replace(/\r?\n/g, '\\n') + '"';
 const signed = v => { v = Math.round(v * 1000) / 1000; return (v < 0 ? '' : '+') + v; };
@@ -698,6 +710,6 @@ function check(p) {
   return out;
 }
 
-root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, addPlace, placeUse, renamePlace };
+root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, addPlace, placeUse, renamePlace };
 if (typeof module !== 'undefined') module.exports = root.Wall;
 })(typeof window !== 'undefined' ? window : globalThis);
