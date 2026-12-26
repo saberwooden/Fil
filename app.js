@@ -2,27 +2,13 @@
 {
 'use strict';
 const W = window.Wall, G = W.G, NS = 'http://www.w3.org/2000/svg';
+const { h, dot, plain, colorOf, node, chr, lineText, title, nameOf, pretty, placeName, begin, choose, story } = window.Lecteur(() => P);
 const $ = (s, r = document) => r.querySelector(s);
 const inClaude = !!window.claude || /claudeusercontent|claude\.ai/.test(location.hostname);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 /* ---------- Outils d'affichage ---------- */
-function h(tag, at, ...kids) {
-  const [name, ...cls] = tag.split('.'), e = document.createElement(name || 'div');
-  if (cls.length) e.className = cls.join(' ');
-  if (name === 'button') e.type = 'button';
-  for (const k in at || {}) {
-    const v = at[k];
-    if (v == null || v === false) continue;
-    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-    else if (k === 'value') e.value = v;
-    else if (k === 'style') e.style.cssText = v;
-    else e.setAttribute(k, v === true ? '' : v);
-  }
-  kids.flat(3).forEach(c => { if (c != null && c !== false) e.append(c.nodeType ? c : String(c)); });
-  return e;
-}
 const ICON = {
   plan: 'M4 5h6v5H4zM14 14h6v5h-6zM14 4h6v5h-6zM10 7.5h4M7 10v6.5h7', list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
   play: 'M7 4.5v15l12-7.5z', out: 'M12 15V4M8 7.5 12 4l4 3.5M5 12v7h14v-7', plus: 'M12 5v14M5 12h14', undo: 'M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3', redo: 'm16 5 4 4-4 4M20 9H10a6 6 0 0 0 0 12h3',
@@ -32,10 +18,7 @@ const ICON = {
   fork: 'M4 12h6M10 12c4 0 3-6 9-6M10 12c4 0 3 6 9 6', cond: 'M12 4l8 8-8 8-8-8zM12 9v3.5M12 15.5h.01', bub: 'M4 11a7 6 0 0 1 14 0 7 6 0 0 1-10 5l-3 1 .7-2.6A6 6 0 0 1 4 11M19 18.5h.01M21 21h.01', text: 'M5 6h14M5 11h14M5 16h8',
 };
 function icon(n) { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(NS, 'path'); p.setAttribute('d', ICON[n]); if (n === 'more' || n === 'list') p.setAttribute('stroke-width', '2.6'); s.append(p); return s; }
-const dot = c => h('i.dot', { style: 'background:' + c });
 let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2200); }
-const plain = s => String(s).replace(/\[\/?[a-z][^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
-const colorOf = c => W.PALETTE[c] || (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '#8c98a4');
 
 /* ---------- Données, sauvegarde, annulation ---------- */
 const KEY = 'fil-projet', IDX = 'fil-index';
@@ -113,38 +96,8 @@ function setProject(p) { P = p; last = ''; undo = []; redo = []; play = null; fi
 addEventListener('pagehide', () => { if (softT) commit(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && softT) commit(); });
 
-const node = id => P.nodes.find(n => n.id === id);
 const file = id => P.files.find(f => f.id === id);
 const fname = f => f.path.split('/').pop().replace(/\.wall$/i, '');
-const chr = id => P.chars.find(c => c.id === id);
-function lineText(l) {
-  switch (l.t) {
-    case 'say': return plain(l.text) || '…';
-    case 'act': { const a = P.acts.find(x => x.id === l.act); return a ? a.name : 'Action supprimée'; }
-    case 'jalon': return l.name + ((l.op || '=') === '=' ? (l.val && l.val !== 'vrai' ? ' = ' + l.val : '') : ' ' + l.op + ' ' + l.val);
-    case 'emo': return Object.keys(l.ax || {}).filter(k => l.ax[k]).map(k => W.AXES[k] + ' ' + (l.ax[k] > 0 ? '+' : '') + String(l.ax[k]).replace('.', ',')).join(', ') || 'Émotion';
-    case 'wait': return 'Pause ' + String(l.sec || 0).replace('.', ',') + ' s';
-    case 'tel': return (l.dir === 'out' ? 'Envoie à ' : 'Reçoit de ') + (l.who || '…') + ' : ' + plain(l.text);
-    case 'lieu': return 'Lieu : ' + (l.place ? placeName(l.place) : '…');
-    case 'call': return 'Appelle ' + (l.to ? nameOf(l.to) : '…');
-    default: return l.text.split('\n')[0];
-  }
-}
-function title(n) {
-  if (n.title) return n.title;
-  const l = n.lines.find(x => x.t === 'say' && plain(x.text)) || n.lines.find(x => x.t !== 'note');
-  if (l) return lineText(l);
-  const b = n.exit !== 'next' && n.branches.find(x => x.text || x.cond);
-  if (b) return n.exit === 'cond' ? 'Si ' + b.cond : b.text;
-  return 'Sans titre';
-}
-function nameOf(to) {
-  if (!to) return 'À écrire';
-  if (to === '@fin') return 'Fin de la scène'; if (to === '@retour') return 'Retour à l\'appel'; if (to === '@suite') return 'Termine les bulles';
-  if (to[0] === '#') return to.slice(1) + ' introuvable';
-  const n = node(to); return n ? title(n) : '?';
-}
-
 /* ---------- Feuilles (menus et formulaires) ---------- */
 function sheet(ttl, ...body) {
   const v = h('div.veil', { onclick: e => { if (e.target === v) close(); } }, h('div.sheet', { role: 'dialog', 'aria-label': ttl }, ttl && h('h3', null, ttl), ...body));
@@ -612,8 +565,6 @@ function listsPage() {
         h('p.dim.sm', { style: 'margin-top:12px' }, 'Chaque lieu doit exister sous le même identifiant dans le jeu, sinon Godot signalera une erreur.')],
       listTab === 'flags' && [flagNames().map(f => h('button.it', { onclick: () => menu(f, [...new Set([...(u.set[f] || []), ...(u.read[f] || [])])].map(id => ({ label: title(node(id)), sub: [u.set[f]?.has(id) && 'posé', u.read[f]?.has(id) && 'testé'].filter(Boolean).join(' et '), icon: 'go', fn: () => openEditor(id) }))) }, h('span', null, f, h('small', null, 'posé ' + (u.set[f]?.size || 0) + ' fois, testé ' + (u.read[f]?.size || 0) + ' fois')))), !flagNames().length && h('p.dim', null, 'Un jalon retient un fait (« a menti ») pour s\'en servir dans une condition. Ajoute-en un dans un nœud avec « Autre… ».')]));
 }
-const pretty = x => x.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
-const placeName = x => x.split(':').map(pretty).join(' · ');
 function placeForm(old, done) {
   const [a, b] = (old || '').split(':'), u = old ? W.placeUse(P, old) : [];
   const loc = h('input', { value: a || '', placeholder: 'Bar', ...RAWKB, oninput: () => show() }), room = h('input', { value: b || '', placeholder: 'Cabine', ...RAWKB, oninput: () => show() });
@@ -671,84 +622,14 @@ function actForm(a, done) {
 
 /* ---------- Lire ---------- */
 let play = null;
-function* run(id, S) {
-  let cur = id, guard = 0;
-  const env = k => k in S.ax ? S.ax[k] : k === 'lieu' ? S.lieu : S.f[k];
-  const val = (c, dft) => { try { return W.parseExpr(c).ev(env); } catch (e) { return dft; } };
-  const fill = t => (t.replace(/\{([^}]+)\}/g, (m, x) => { const v = val(x, m); return v === undefined || v === false ? 'faux' : v === true ? 'vrai' : typeof v === 'number' ? Math.round(v * 100) / 100 : v; }));
-  function* lines(ls) {
-    for (const l of ls) {
-      if (l.t === 'say') { if (l.text.trim()) yield { k: 'say', who: l.who, expr: l.expr, text: fill(l.text) }; }
-      else if (l.t === 'jalon' && l.name) { const v = val(l.val || 'vrai', true), o = S.f[l.name]; S.f[l.name] = l.op === '+=' ? (+o || 0) + +v : l.op === '-=' ? (+o || 0) - +v : v; yield { k: 'fx', text: l.name + ' = ' + (S.f[l.name] === true ? 'vrai' : S.f[l.name] === false ? 'faux' : S.f[l.name]) }; }
-      else if (l.t === 'emo') { for (const a in l.ax) S.ax[a] = Math.max(-1, Math.min(1, Math.round((S.ax[a] + l.ax[a]) * 1000) / 1000)); yield { k: 'fx', text: lineText(l) }; }
-      else if (l.t === 'lieu') { S.lieu = l.place; yield { k: 'fx', text: lineText(l) }; }
-      else if (l.t === 'call') { if (node(l.to)) { const r = yield* run(l.to, S); if (r === 'fin') return 'fin'; } }
-      else if (l.t === 'act') yield { k: 'act', who: l.who, text: lineText(l) };
-      else if (l.t === 'tel') yield { k: 'tel', out: l.dir === 'out', who: l.who, text: fill(l.text) };
-      else if (l.t === 'raw') { const m = /^\s*mur\s+\S+\s+"((?:[^"\\]|\\.)*)"[^\n]*$/i.exec(l.text); yield m ? { k: 'son', text: plain(fill(m[1])) } : { k: 'fx', text: l.text }; }
-      else if (l.t !== 'note') yield { k: 'fx', text: lineText(l) };
-    }
-  }
-  while (true) {
-    const n = node(cur); if (!n) { S.todo = true; return 'fin'; }
-    if (++guard > 500) { yield { k: 'fx', text: 'Boucle sans fin entre des nœuds : test arrêté.' }; return 'fin'; }
-    S.f['vu.' + n.label] = true; S.at = n.id;
-    if ((yield* lines(n.lines)) === 'fin') return 'fin';
-    let to;
-    if (n.exit === 'next') to = n.to;
-    else if (n.exit === 'cond') { const b = n.branches.find(x => x.sinon || val(x.cond, false)); if (!b) return 'fin'; if ((yield* lines(b.lines)) === 'fin') return 'fin'; to = b.to; }
-    else {
-      to = undefined; const seen = new Set();
-      while (to === undefined) {
-        guard = 0;
-        const vis = n.branches.filter(b => !b.cond || !b.cond.trim() || val(b.cond, false));
-        const opts = vis.map(b => ({ text: plain(fill(b.text)) || '…', seen: seen.has(b), color: n.exit === 'bulles' && W.BUBBLES[b.color] }));
-        if (n.exit === 'bulles' && (n.dur || !vis.length)) opts.push({ text: 'Laisser passer le temps', wait: 1 });
-        if (!opts.length) { yield { k: 'fx', text: 'Aucune option disponible.' }; return 'fin'; }
-        const i = yield { k: 'choice', opts, bub: n.exit === 'bulles' }, b = vis[i];
-        if (!b) { to = n.to; break; }
-        seen.add(b);
-        if ((yield* lines(b.lines)) === 'fin') return 'fin';
-        if (n.exit === 'bulles' && !b.to) continue;
-        to = b.to === '@suite' ? n.to : b.to;
-      }
-    }
-    if (to === '@retour') return 'retour';
-    if (to === '@fin') return 'fin';
-    cur = to;
-  }
-}
 const readKey = () => 'fil-lecture:' + idx.cur;
 let details = false;
 function startPlay(id, inputs) { play = { id, inputs: inputs || [] }; view = 'play'; paint(true); }
 /** Rejoue tous les choix depuis le départ : le récit suit donc toujours la dernière version du texte. */
 function replay(stay) {
   if (!node(play.id)) { play = null; return drawPlay(); }
-  const S = { f: {}, ax: Object.fromEntries(Object.keys(W.AXES).map(k => [k, 0])), lieu: '', at: play.id };
-  Object.assign(play, { S, log: [], it: run(play.id, S), wait: null, over: false });
-  flow();
-  for (let k = 0; k < play.inputs.length; k++) {
-    if (!play.wait || !play.wait.opts[play.inputs[k]]) { play.inputs.length = k; break; }   // l'histoire a changé depuis
-    choose(play.inputs[k]);
-  }
+  begin(play);
   drawPlay(stay);
-}
-/** Déroule tout le récit jusqu'au prochain choix, ou jusqu'à la fin. */
-function flow(input) {
-  let r = play.it.next(input);
-  while (!r.done && r.value.k !== 'choice') { play.log.push(r.value); r = play.it.next(); }
-  play.over = !!r.done; play.wait = r.done ? null : r.value;
-}
-function choose(i) { play.log.push({ k: 'pick', text: play.wait.opts[i].text }); flow(i); }
-/** [i] et [b] du jeu s'affichent comme tels ; les autres balises sont retirées. */
-function rich(t) {
-  const root = h('span'); let at = root;
-  t.replace(/\[(\/?)([a-z]+)[^\]]*\]|([^[]+|\[)/gi, (m, end, tag, txt) => {
-    if (txt) at.append(txt);
-    else if (/^[ib]$/i.test(tag)) { if (!end) { const e = h(tag.toLowerCase() === 'i' ? 'em' : 'strong'); at.append(e); at = e; } else if (at !== root) at = at.parentNode; }
-    return '';
-  });
-  return root;
 }
 function readHome() {
   const st = P.nodes.filter(n => n.trig && n.trig.debut), first = st.length ? st : P.nodes.slice(0, 1);
@@ -766,22 +647,12 @@ function readHome() {
 function drawPlay(stay) {
   if (!play) return $('#view').replaceChildren(readHome());
   try { localStorage.setItem(readKey(), JSON.stringify({ id: play.id, inputs: play.inputs })); } catch (e) {}
-  const old = $('.read'), y = old ? old.scrollTop : 0, name = id => (chr(id) || { name: id }).name, col = id => dot(colorOf((chr(id) || {}).color));
-  let who = null, pick = null;
-  const ps = play.log.map(e => {
-    const same = who; who = null;
-    if (e.k === 'say') { who = e.who || null; return h('p.story', null, e.who && same !== e.who && h('span.sp', null, col(e.who), name(e.who), details && e.expr && h('span.dim', { style: 'font-weight:500' }, e.expr.replace(/_/g, ' '))), rich(e.text)); }
-    if (e.k === 'pick') return pick = h('p.pick', null, e.text);
-    if (e.k === 'act') return h('p.did', null, (e.who ? name(e.who) + ' : ' : '') + e.text);
-    if (e.k === 'son') return h('p.did', null, e.text);
-    if (e.k === 'tel') return h('p.tel' + (e.out ? '.out' : ''), null, h('small', null, (e.out ? 'À ' : 'De ') + name(e.who)), rich(e.text));
-    if (details) return h('p.fx', null, e.text);
-    who = same; return null;
-  });
+  const old = $('.read'), y = old ? old.scrollTop : 0;
+  const { ps, pick } = story(play.log, details);
   const back = () => { play.inputs.pop(); replay(); }, again = () => { play.inputs = []; replay(); };
   const w = play.wait, todo = play.S.todo;
   const end = w ? h('div.choices', null, w.bub && h('div.dim.sm', { style: 'padding-bottom:8px' }, 'Pensées'),
-      w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : ''), { onclick: () => { play.inputs.push(i); choose(i); drawPlay(); } }, o.color && dot(o.color), h('span', null, o.text))))
+      w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : ''), { onclick: () => { play.inputs.push(i); choose(play, i); drawPlay(); } }, o.color && dot(o.color), h('span', null, o.text))))
     : h('div.choices.stack', null, h('p.endw', null, todo ? 'La suite est à écrire' : 'Fin'),
       todo && h('button.btn', { onclick: () => openEditor(play.S.at) }, icon('pen'), 'Écrire la suite'),
       play.inputs.length > 0 && h('button.btn' + (todo ? '.alt' : ''), { onclick: back }, 'Changer le dernier choix'),
@@ -795,8 +666,39 @@ function drawPlay(stay) {
     btn('more', 'Options de lecture', () => menu('Lecture', [
       { label: details ? 'Masquer les détails techniques' : 'Afficher les détails techniques', sub: 'Jalons, émotions, commandes', icon: 'list', fn: () => { details = !details; drawPlay(true); } },
       { label: 'Voir ce nœud sur le plan', icon: 'plan', fn: () => { const n = node(play.S.at); view = 'plan'; fileId = n.file; paint(true); goTo(n); } },
+      { label: 'Partager en lecture', icon: 'out', fn: shareRead },
       { label: 'Relire depuis le début', icon: 'loop', fn: again }]))), pg);
   pg.scrollTop = stay ? y : pick ? pick.offsetTop - 60 : 0;
+}
+
+/* ---------- Partager en lecture ---------- */
+const readURL = () => new URL('lire.html', location.href).href;
+function shareRead() {
+  const st = P.nodes.filter(n => n.trig && n.trig.debut);
+  if (!P.nodes.length) return toast('L\'histoire est encore vide');
+  if (st.length === 1) return shareFrom(st[0].id);
+  pickNode('Où commence la lecture ?', n => shareFrom(n.id));
+}
+async function shareFrom(id) {
+  const d = window.Lecteur.readable(P, id), url = readURL() + '#' + await window.Lecteur.pack(d), long = url.length > 16000;
+  const left = P.nodes.length - d.nodes.length, name = (W.slug(P.name) || 'histoire') + '.html';
+  const send = async () => { if (navigator.share && isIOS) { try { await navigator.share({ title: P.name, url }); return; } catch (e) { if (e.name === 'AbortError') return; } } copy(url); };
+  const s = sheet('Partager « ' + P.name + ' » en lecture',
+    h('p', null, d.nodes.length + (d.nodes.length > 1 ? ' nœuds, ' : ' nœud, ') + 'lisibles avec les choix, sans l\'éditeur. Tes notes et la mise en scène n\'y sont pas.', left > 0 && ' ' + left + (left > 1 ? ' nœuds inaccessibles depuis ce début sont laissés de côté.' : ' nœud inaccessible depuis ce début est laissé de côté.')),
+    !long && h('button.btn', { onclick: () => { s.close(); send(); } }, icon('link'), 'Envoyer un lien'),
+    long && h('div.tip', null, 'Cette histoire est trop longue pour tenir dans un lien. Envoie le fichier.'),
+    h('button.btn' + (long ? '' : '.alt'), { style: 'margin-top:8px', onclick: () => { s.close(); fileRead(d, name); } }, icon('out'), 'Envoyer un fichier'),
+    h('p.dim.sm', { style: 'margin-top:12px' }, 'Le lien s\'ouvre d\'un toucher et contient toute l\'histoire. Le fichier s\'ouvre sur ordinateur ; sur iPhone, il se lit en passant par ', h('span', { style: 'overflow-wrap:anywhere' }, readURL()), '.'),
+    h('p.dim.sm', null, 'Un partage est une photo de l\'histoire : après une modification, renvoie-le.'));
+}
+async function fileRead(d, name) {
+  try {
+    const get = async f => { const r = await fetch(f); if (!r.ok) throw new Error(f); return r.text(); };
+    const [css, a, b, c] = await Promise.all(['style.css', 'wall.js', 'lecteur.js', 'lire.js'].map(get)), js = t => t.replace(/<\/(script)/gi, '<\\/$1');
+    const esc = t => t.replace(/[&<>"]/g, x => '&#' + x.charCodeAt(0) + ';');
+    const html = '<!DOCTYPE html>\n<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>' + esc(P.name) + '</title><style>' + css + '</style></head><body><main id="view"></main><noscript><div class="page"><h1>' + esc(P.name) + '</h1><p>Cet aperçu ne permet pas de choisir. Enregistre ce fichier, ouvre <a href="' + readURL() + '">' + readURL() + '</a> dans Safari, puis choisis-le.</p></div></noscript><script type="application/json" id="histoire">' + JSON.stringify(d).replace(/</g, '\\u003c') + '</' + 'script>' + [a, b, c].map(t => '<script>' + js(t) + '</' + 'script>').join('') + '</body></html>';
+    share([{ path: name, text: html }], 'text/html');
+  } catch (e) { toast('Fichier impossible à créer : ' + e.message); }
 }
 
 /* ---------- Exporter, importer ---------- */
@@ -859,6 +761,7 @@ function exportPage() {
     h('div', { style: 'margin-top:14px' }, fs.map(o => h('div.file', null, h('b', null, o.path), h('div.row', null, h('button.btn.alt', { onclick: () => code(baseName(o.path), o.text) }, 'Voir'), h('button.btn.alt', { onclick: () => copy(o.text) }, 'Copier'), !inClaude && h('button.btn.alt', { onclick: () => share([o]) }, 'Partager'))))),
     fs.length > 1 && !inClaude && h('button.btn', { onclick: () => share([{ path: 'story.zip', data: zip(fs) }], 'application/zip') }, icon('out'), 'Tout partager (.zip)'),
     todo.length ? h('details', null, h('summary', null, todo.length + (todo.length > 1 ? ' points' : ' point') + ' à revoir'), todo.map(prob)) : null,
+    P.nodes.length > 0 && !inClaude && [h('h2', null, 'Faire lire'), h('p.dim.sm', null, 'Envoie ton histoire à quelqu\'un : il la lit et choisit, sans pouvoir la modifier.'), h('button.btn.alt', { onclick: shareRead }, icon('play'), 'Partager en lecture')],
     h('h2', null, 'Importer'), inp,
     h('div.row', null, h('button.btn.alt', { onclick: () => inp.click() }, 'Fichiers'), h('button.btn.alt', { onclick: pasteForm }, 'Coller du texte')),
     h('p.dim.sm', { style: 'margin-top:8px' }, 'Des .wall, personnages.wall compris, ou une sauvegarde .json.'),

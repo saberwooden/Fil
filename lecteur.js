@@ -1,0 +1,191 @@
+/* Moteur de lecture, commun à l'éditeur et à la page « Lire » partagée.
+   window.Lecteur(getP) : getP renvoie le projet à lire. */
+(function (root) {
+'use strict';
+const W = root.Wall;
+function h(tag, at, ...kids) {
+  const [name, ...cls] = tag.split('.'), e = document.createElement(name || 'div');
+  if (cls.length) e.className = cls.join(' ');
+  if (name === 'button') e.type = 'button';
+  for (const k in at || {}) {
+    const v = at[k];
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'value') e.value = v;
+    else if (k === 'style') e.style.cssText = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  kids.flat(3).forEach(c => { if (c != null && c !== false) e.append(c.nodeType ? c : String(c)); });
+  return e;
+}
+const dot = c => h('i.dot', { style: 'background:' + c });
+const plain = s => String(s).replace(/\[\/?[a-z][^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
+const colorOf = c => W.PALETTE[c] || (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '#8c98a4');
+const pretty = x => x.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+const placeName = x => x.split(':').map(pretty).join(' · ');
+/** [i] et [b] du jeu s'affichent comme tels ; les autres balises sont retirées. */
+function rich(t) {
+  const root = h('span'); let at = root;
+  t.replace(/\[(\/?)([a-z]+)[^\]]*\]|([^[]+|\[)/gi, (m, end, tag, txt) => {
+    if (txt) at.append(txt);
+    else if (/^[ib]$/i.test(tag)) { if (!end) { const e = h(tag.toLowerCase() === 'i' ? 'em' : 'strong'); at.append(e); at = e; } else if (at !== root) at = at.parentNode; }
+    return '';
+  });
+  return root;
+}
+
+root.Lecteur = getP => {
+const P = new Proxy({}, { get: (_, k) => getP()[k] });
+const node = id => P.nodes.find(n => n.id === id);
+const chr = id => P.chars.find(c => c.id === id);
+function lineText(l) {
+  switch (l.t) {
+    case 'say': return plain(l.text) || '…';
+    case 'act': { const a = P.acts.find(x => x.id === l.act); return a ? a.name : 'Action supprimée'; }
+    case 'jalon': return l.name + ((l.op || '=') === '=' ? (l.val && l.val !== 'vrai' ? ' = ' + l.val : '') : ' ' + l.op + ' ' + l.val);
+    case 'emo': return Object.keys(l.ax || {}).filter(k => l.ax[k]).map(k => W.AXES[k] + ' ' + (l.ax[k] > 0 ? '+' : '') + String(l.ax[k]).replace('.', ',')).join(', ') || 'Émotion';
+    case 'wait': return 'Pause ' + String(l.sec || 0).replace('.', ',') + ' s';
+    case 'tel': return (l.dir === 'out' ? 'Envoie à ' : 'Reçoit de ') + (l.who || '…') + ' : ' + plain(l.text);
+    case 'lieu': return 'Lieu : ' + (l.place ? placeName(l.place) : '…');
+    case 'call': return 'Appelle ' + (l.to ? nameOf(l.to) : '…');
+    default: return l.text.split('\n')[0];
+  }
+}
+function title(n) {
+  if (n.title) return n.title;
+  const l = n.lines.find(x => x.t === 'say' && plain(x.text)) || n.lines.find(x => x.t !== 'note');
+  if (l) return lineText(l);
+  const b = n.exit !== 'next' && n.branches.find(x => x.text || x.cond);
+  if (b) return n.exit === 'cond' ? 'Si ' + b.cond : b.text;
+  return 'Sans titre';
+}
+function nameOf(to) {
+  if (!to) return 'À écrire';
+  if (to === '@fin') return 'Fin de la scène'; if (to === '@retour') return 'Retour à l\'appel'; if (to === '@suite') return 'Termine les bulles';
+  if (to[0] === '#') return to.slice(1) + ' introuvable';
+  const n = node(to); return n ? title(n) : '?';
+}
+
+function* run(id, S) {
+  let cur = id, guard = 0;
+  const env = k => k in S.ax ? S.ax[k] : k === 'lieu' ? S.lieu : S.f[k];
+  const val = (c, dft) => { try { return W.parseExpr(c).ev(env); } catch (e) { return dft; } };
+  const fill = t => (t.replace(/\{([^}]+)\}/g, (m, x) => { const v = val(x, m); return v === undefined || v === false ? 'faux' : v === true ? 'vrai' : typeof v === 'number' ? Math.round(v * 100) / 100 : v; }));
+  function* lines(ls) {
+    for (const l of ls) {
+      if (l.t === 'say') { if (l.text.trim()) yield { k: 'say', who: l.who, expr: l.expr, text: fill(l.text) }; }
+      else if (l.t === 'jalon' && l.name) { const v = val(l.val || 'vrai', true), o = S.f[l.name]; S.f[l.name] = l.op === '+=' ? (+o || 0) + +v : l.op === '-=' ? (+o || 0) - +v : v; yield { k: 'fx', text: l.name + ' = ' + (S.f[l.name] === true ? 'vrai' : S.f[l.name] === false ? 'faux' : S.f[l.name]) }; }
+      else if (l.t === 'emo') { for (const a in l.ax) S.ax[a] = Math.max(-1, Math.min(1, Math.round((S.ax[a] + l.ax[a]) * 1000) / 1000)); yield { k: 'fx', text: lineText(l) }; }
+      else if (l.t === 'lieu') { S.lieu = l.place; yield { k: 'fx', text: lineText(l) }; }
+      else if (l.t === 'call') { if (node(l.to)) { const r = yield* run(l.to, S); if (r === 'fin') return 'fin'; } }
+      else if (l.t === 'act') yield { k: 'act', who: l.who, text: lineText(l) };
+      else if (l.t === 'tel') yield { k: 'tel', out: l.dir === 'out', who: l.who, text: fill(l.text) };
+      else if (l.t === 'raw') { const m = /^\s*mur\s+\S+\s+"((?:[^"\\]|\\.)*)"[^\n]*$/i.exec(l.text); yield m ? { k: 'son', text: plain(fill(m[1])) } : { k: 'fx', text: l.text }; }
+      else if (l.t !== 'note') yield { k: 'fx', text: lineText(l) };
+    }
+  }
+  while (true) {
+    const n = node(cur); if (!n) { S.todo = true; return 'fin'; }
+    if (++guard > 500) { yield { k: 'fx', text: 'Boucle sans fin entre des nœuds : test arrêté.' }; return 'fin'; }
+    S.f['vu.' + n.label] = true; S.at = n.id;
+    if ((yield* lines(n.lines)) === 'fin') return 'fin';
+    let to;
+    if (n.exit === 'next') to = n.to;
+    else if (n.exit === 'cond') { const b = n.branches.find(x => x.sinon || val(x.cond, false)); if (!b) return 'fin'; if ((yield* lines(b.lines)) === 'fin') return 'fin'; to = b.to; }
+    else {
+      to = undefined; const seen = new Set();
+      while (to === undefined) {
+        guard = 0;
+        const vis = n.branches.filter(b => !b.cond || !b.cond.trim() || val(b.cond, false));
+        const opts = vis.map(b => ({ text: plain(fill(b.text)) || '…', seen: seen.has(b), color: n.exit === 'bulles' && W.BUBBLES[b.color] }));
+        if (n.exit === 'bulles' && (n.dur || !vis.length)) opts.push({ text: 'Laisser passer le temps', wait: 1 });
+        if (!opts.length) { yield { k: 'fx', text: 'Aucune option disponible.' }; return 'fin'; }
+        const i = yield { k: 'choice', opts, bub: n.exit === 'bulles' }, b = vis[i];
+        if (!b) { to = n.to; break; }
+        seen.add(b);
+        if ((yield* lines(b.lines)) === 'fin') return 'fin';
+        if (n.exit === 'bulles' && !b.to) continue;
+        to = b.to === '@suite' ? n.to : b.to;
+      }
+    }
+    if (to === '@retour') return 'retour';
+    if (to === '@fin') return 'fin';
+    cur = to;
+  }
+}
+/** Prépare une lecture ({ id, inputs }) et rejoue les choix déjà faits. */
+function begin(play) {
+  const S = { f: {}, ax: Object.fromEntries(Object.keys(W.AXES).map(k => [k, 0])), lieu: '', at: play.id };
+  Object.assign(play, { S, log: [], it: run(play.id, S), wait: null, over: false });
+  flow(play);
+  for (let k = 0; k < play.inputs.length; k++) {
+    if (!play.wait || !play.wait.opts[play.inputs[k]]) { play.inputs.length = k; break; }   // l'histoire a changé depuis
+    choose(play, play.inputs[k]);
+  }
+}
+/** Déroule tout le récit jusqu'au prochain choix, ou jusqu'à la fin. */
+function flow(play, input) {
+  let r = play.it.next(input);
+  while (!r.done && r.value.k !== 'choice') { play.log.push(r.value); r = play.it.next(); }
+  play.over = !!r.done; play.wait = r.done ? null : r.value;
+}
+function choose(play, i) { play.log.push({ k: 'pick', text: play.wait.opts[i].text }); flow(play, i); }
+/** Le récit en éléments affichables ; `pick` est le dernier choix fait. */
+function story(log, details) {
+  const name = id => (chr(id) || { name: id }).name, col = id => dot(colorOf((chr(id) || {}).color));
+  let who = null, pick = null;
+  const ps = log.map(e => {
+    const same = who; who = null;
+    if (e.k === 'say') { who = e.who || null; return h('p.story', null, e.who && same !== e.who && h('span.sp', null, col(e.who), name(e.who), details && e.expr && h('span.dim', { style: 'font-weight:500' }, e.expr.replace(/_/g, ' '))), rich(e.text)); }
+    if (e.k === 'pick') return pick = h('p.pick', null, e.text);
+    if (e.k === 'act') return h('p.did', null, (e.who ? name(e.who) + ' : ' : '') + e.text);
+    if (e.k === 'son') return h('p.did', null, e.text);
+    if (e.k === 'tel') return h('p.tel' + (e.out ? '.out' : ''), null, h('small', null, (e.out ? 'À ' : 'De ') + name(e.who)), rich(e.text));
+    if (details) return h('p.fx', null, e.text);
+    who = same; return null;
+  });
+  return { ps, pick };
+}
+return { h, dot, plain, colorOf, node, chr, lineText, title, nameOf, pretty, placeName, begin, choose, story };
+};
+
+/* ---------- Partage en lecture ---------- */
+/** Ne garde que ce qui se lit : ni notes, ni commandes, ni nœuds inaccessibles depuis `start`. */
+function readable(P, start) {
+  const by = new Map(P.nodes.map(n => [n.id, n])), ids = new Map(), out = [], todo = [start];
+  const ref = to => { if (!to || to[0] === '@') return to || null; if (!by.has(to)) return null; if (!ids.has(to)) { ids.set(to, 'n' + ids.size); todo.push(to); } return ids.get(to); };
+  const acts = new Map(), chars = new Set();
+  const lines = ls => ls.map(l => {
+    if (l.t === 'say') { if (!l.text.trim()) return null; if (l.who) chars.add(l.who); return { t: 'say', who: l.who || undefined, text: l.text }; }
+    if (l.t === 'act') { const a = P.acts.find(x => x.id === l.act); if (!a) return null; if (!acts.has(a.id)) acts.set(a.id, { id: 'a' + acts.size, name: a.name }); if (l.who) chars.add(l.who); return { t: 'act', who: l.who || undefined, act: acts.get(a.id).id }; }
+    if (l.t === 'tel') { chars.add(l.who); return { t: 'tel', dir: l.dir, who: l.who, text: l.text }; }
+    if (l.t === 'jalon') return { t: 'jalon', name: l.name, op: l.op, val: l.val };
+    if (l.t === 'emo') return { t: 'emo', ax: l.ax };
+    if (l.t === 'lieu') return { t: 'lieu', place: l.place };
+    if (l.t === 'call') return l.to ? { t: 'call', to: ref(l.to) } : null;
+    if (l.t === 'raw' && /^\s*mur\s+\S+\s+"[^\n]*$/i.test(l.text)) return { t: 'raw', text: l.text.replace(/^(\s*mur\s+)\S+(\s+"(?:[^"\\]|\\.)*")[\s\S]*$/i, '$1s$2') };
+    return null;
+  }).filter(Boolean);
+  ref(start); todo.shift();
+  while (todo.length) {
+    const n = by.get(todo.shift()), m = { id: ids.get(n.id), label: n.label, title: n.title || undefined, lines: lines(n.lines), exit: n.exit };
+    if (n.exit === 'next' || n.exit === 'bulles') m.to = ref(n.to);
+    if (n.exit === 'bulles') m.dur = n.dur;
+    if (n.exit !== 'next') m.branches = n.branches.map(b => ({ text: b.text || undefined, cond: b.cond || undefined, sinon: b.sinon || undefined, color: n.exit === 'bulles' ? b.color : undefined, lines: lines(b.lines), to: ref(b.to) }));
+    out.push(m);
+  }
+  return { fil: 1, name: P.name, start: 'n0', chars: P.chars.filter(c => chars.has(c.id)).map(c => ({ id: c.id, name: c.name, color: c.color })), acts: [...acts.values()], nodes: out };
+}
+/** Remet les champs omis, et refuse ce qui n'est pas une histoire. */
+function revive(d) {
+  if (!d || d.fil !== 1 || !Array.isArray(d.nodes) || !d.nodes.length) throw new Error('histoire illisible');
+  const lines = ls => (Array.isArray(ls) ? ls : []).map(l => ({ who: '', expr: '', text: '', ...l, text: String(l.text || '') }));
+  return { name: String(d.name || 'Histoire'), start: d.start, chars: d.chars || [], acts: d.acts || [], nodes: d.nodes.map(n => ({ title: '', to: null, dur: '', ...n, lines: lines(n.lines), branches: (n.branches || []).map(b => ({ cond: '', to: null, ...b, text: String(b.text || ''), lines: lines(b.lines) })) })) };
+}
+const b64 = u => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const un64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const pipe = async (u, t) => new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(t)).arrayBuffer());
+async function pack(d) { const u = new TextEncoder().encode(JSON.stringify(d)); return root.CompressionStream ? 'z' + b64(await pipe(u, new CompressionStream('deflate'))) : 'j' + b64(u); }
+async function unpack(s) { let u = un64(s.slice(1)); if (s[0] === 'z') { if (!root.DecompressionStream) throw new Error('navigateur trop ancien'); u = await pipe(u, new DecompressionStream('deflate')); } return JSON.parse(new TextDecoder().decode(u)); }
+Object.assign(root.Lecteur, { readable, revive, pack, unpack });
+})(window);
