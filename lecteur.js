@@ -58,19 +58,20 @@ function lineText(l) {
     default: return l.text.split('\n')[0];
   }
 }
-function title(n) {
-  if (n.title) return n.title;
+/** Nom affiché : le titre s'il y en a un, sinon « Intro.002 ». */
+const title = n => n.title || (n.label || 'Sans titre').replace(/^./, c => c.toUpperCase());
+/** Premiers mots du nœud, pour le reconnaître dans une liste. */
+function snippet(n) {
   const l = n.lines.find(x => x.t === 'say' && plain(x.text)) || n.lines.find(x => x.t !== 'note');
   if (l) return lineText(l);
   const b = n.exit !== 'next' && n.branches.find(x => x.text || x.cond);
-  if (b) return n.exit === 'cond' ? 'Si ' + b.cond : b.text;
-  return 'Sans titre';
+  return b ? (n.exit === 'cond' ? 'Si ' + b.cond : b.text) : '';
 }
 function nameOf(to) {
   if (!to) return 'À écrire';
   if (to === '@fin') return 'Fin de la scène'; if (to === '@retour') return 'Retour à l\'appel'; if (to === '@suite') return 'Termine les bulles';
   if (to[0] === '#') return to.slice(1) + ' introuvable';
-  const n = node(to); return n ? title(n) : '?';
+  const n = node(to); return n ? title(n) + (!n.title && snippet(n) ? ' · ' + snippet(n) : '') : '?';
 }
 
 function* run(id, S) {
@@ -104,7 +105,7 @@ function* run(id, S) {
       while (to === undefined) {
         guard = 0;
         const vis = n.branches.filter(b => !b.cond || !b.cond.trim() || val(b.cond, false));
-        const opts = vis.map(b => ({ text: plain(fill(b.text)) || '…', seen: seen.has(b), tint: n.exit === 'choix' ? (W.TINTS[b.tint] ? b.tint : 'blanc') : '', color: n.exit === 'bulles' && W.BUBBLES[b.color] }));
+        const opts = vis.map(b => ({ text: plain(fill(b.text)) || '…', seen: seen.has(b), tint: n.exit === 'choix' ? (W.TINTS[b.tint] ? b.tint : 'blanc') : W.BUBBLES[b.color] ? b.color : 'gris' }));
         if (n.exit === 'bulles' && (n.dur || !vis.length)) opts.push({ text: 'Laisser passer le temps', wait: 1 });
         if (!opts.length) { yield { k: 'fx', text: 'Aucune option disponible.' }; return 'fin'; }
         const i = yield { k: 'choice', opts, bub: n.exit === 'bulles' }, b = vis[i];
@@ -153,7 +154,7 @@ function story(log, details) {
   });
   return { ps, pick };
 }
-return { h, dot, plain, colorOf, node, chr, lineText, title, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, story };
+return { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, story };
 };
 
 /* ---------- Partage en lecture ---------- */

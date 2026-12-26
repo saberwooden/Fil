@@ -2,7 +2,7 @@
 {
 'use strict';
 const W = window.Wall, G = W.G, NS = 'http://www.w3.org/2000/svg';
-const { h, dot, plain, colorOf, node, chr, lineText, title, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, story } = window.Lecteur(() => P);
+const { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, story } = window.Lecteur(() => P);
 const $ = (s, r = document) => r.querySelector(s);
 const inClaude = !!window.claude || /claudeusercontent|claude\.ai/.test(location.hostname);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -48,7 +48,7 @@ async function newest(k, ok) {
   return [a, b].filter(x => x && ok(x)).sort((x, y) => (y.updated || 0) - (x.updated || 0))[0] || null;
 }
 const isProject = x => Array.isArray(x.nodes) && Array.isArray(x.files) && x.files.length > 0;
-function adopt(p) { P = p; W.tintPlaces(P); last = JSON.stringify({ ...P, updated: 0 }); undo = []; redo = []; fileId = P.files[0].id; openId = null; play = null; follow = null; $('#editor').hidden = true; }
+function adopt(p) { P = p; W.upgradeNames(P); W.tintPlaces(P); last = JSON.stringify({ ...P, updated: 0 }); undo = []; redo = []; fileId = P.files[0].id; openId = null; play = null; follow = null; $('#editor').hidden = true; }
 async function switchTo(id) {
   if (softT) commit();
   const p = await newest(pkey(id), isProject); if (!p) { toast('Projet introuvable'); return false; }
@@ -98,12 +98,12 @@ function restore(from, to) {
   if (openId && !node(openId)) closeEditor(); else if (openId) drawEditor();
   paint();
 }
-function setProject(p) { P = p; last = ''; undo = []; redo = []; play = null; fileId = P.files[0].id; openId = null; $('#editor').hidden = true; commit(); saveIdx(); home(); }
+function setProject(p) { P = p; W.upgradeNames(P); last = ''; undo = []; redo = []; play = null; fileId = P.files[0].id; openId = null; $('#editor').hidden = true; commit(); saveIdx(); home(); }
 addEventListener('pagehide', () => { if (softT) commit(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && softT) commit(); });
 
 const file = id => P.files.find(f => f.id === id);
-const fname = f => f.path.split('/').pop().replace(/\.wall$/i, '');
+const fname = f => f.name || f.path.split('/').pop().replace(/\.wall$/i, '');
 /* ---------- Feuilles (menus et formulaires) ---------- */
 function sheet(ttl, ...body) {
   const v = h('div.veil', { onclick: e => { if (e.target === v) close(); } }, h('div.sheet', { role: 'dialog', 'aria-label': ttl }, ttl && h('h3', null, ttl), ...body));
@@ -143,11 +143,11 @@ function findSheet() {
 }
 function pickNode(ttl, ok, except) {
   const inp = h('input', { placeholder: 'Chercher un titre, une réplique…', oninput: () => draw() }), box = h('div');
-  const all = P.nodes.filter(n => n.id !== except).sort((a, b) => (b.file === fileId) - (a.file === fileId));
+  const all = P.nodes.filter(n => n.id !== except).sort((a, b) => (b.file === fileId) - (a.file === fileId) || a.label.localeCompare(b.label, 'fr', { numeric: true }));
   const draw = () => {
     const q = W.fold(inp.value.trim());
     const hit = all.filter(n => !q || W.fold(n.title + ' ' + n.label + ' ' + n.lines.map(lineText).join(' ') + n.branches.map(b => b.text).join(' ')).includes(q)).slice(0, 80);
-    box.replaceChildren(...hit.map(n => h('button.it', { onclick: () => { s.close(); ok(n); } }, h('span', null, title(n), h('small', null, fname(file(n.file)) + ' · ' + n.label)))));
+    box.replaceChildren(...hit.map(n => h('button.it', { onclick: () => { s.close(); ok(n); } }, h('span', null, title(n), h('small', null, [n.title && n.label, snippet(n)].filter(Boolean).join(' · ') || fname(file(n.file)))))));
     if (!hit.length) box.append(h('p.dim', { style: 'padding-top:14px' }, 'Aucun nœud trouvé.'));
   };
   const s = sheet(ttl, inp, box); draw(); return s;
@@ -240,7 +240,7 @@ function drawPlan() {
 function cardEl(n, bad) {
   const ls = W.shownLines(n), start = n.trig && (n.trig.debut || n.trig.lieu || n.trig.si);
   return h('div.card' + (start ? '.start' : ''), { 'data-id': n.id, style: `left:${n.x}px;top:${n.y}px` },
-    h('div.hd', null, start && (() => { const i = icon('play'); i.classList.add('play'); return i; })(), h('span', null, title(n)), bad && h('i.bad'), n.exit !== 'next' && icon({ choix: 'fork', cond: 'cond', bulles: 'bub' }[n.exit])),
+    h('div.hd', null, start && (() => { const i = icon('play'); i.classList.add('play'); return i; })(), (() => { const m = n.title && /^[^.]+\.(\d+)$/.exec(n.label); return m ? h('small', null, m[1]) : null; })(), h('span', null, title(n)), bad && h('i.bad'), n.exit !== 'next' && icon({ choix: 'fork', cond: 'cond', bulles: 'bub' }[n.exit])),
     ls.length ? h('div.pv', null, ls.slice(0, G.MAXL).map(l => h('div', null, l.who && l.t !== 'tel' ? [dot(colorOf((chr(l.who) || {}).color)), nameEl(l.who), ' : '] : null, l.t === 'say' ? inked(lineText(l), l.tags) : h('i', null, lineText(l)))), ls.length > G.MAXL && h('div', null, h('i', null, '+ ' + (ls.length - G.MAXL) + (ls.length - G.MAXL > 1 ? ' lignes' : ' ligne')))) : null,
     W.ports(n).map(q => {
       const b = q.b, m = b && b.lines.filter(l => l.t !== 'note').length, to = q.to;
@@ -249,9 +249,8 @@ function cardEl(n, bad) {
       else if (to[0] === '@') stub = h('div.stub', null, { '@fin': 'Fin', '@retour': 'Retour', '@suite': 'sortie' }[to]);
       else if (to[0] === '#') stub = h('div.stub.err', null, to.slice(1));
       else if (node(to) && node(to).file !== n.file) stub = h('div.stub', null, fname(file(node(to).file)) + ' · ' + title(node(to)));
-      return h('div.prt', { 'data-port': q.key },
-        b && n.exit === 'bulles' && dot(W.BUBBLES[b.color] || W.BUBBLES.gris),
-        b && n.exit === 'choix' && b.tint && dot(W.TINTS[b.tint]),
+      const hue = b && (n.exit === 'bulles' ? b.color !== 'gris' && W.BUBBLES[b.color] : n.exit === 'choix' && b.tint && W.TINTS[b.tint]);
+      return h('div.prt' + (hue ? '.hue' : ''), { 'data-port': q.key, style: hue ? '--c:' + hue : null },
         h('span', null, !b ? (n.exit === 'bulles' ? h('i', { style: 'font-style:normal;color:var(--dim)' }, 'Après les bulles' + (n.dur ? ' (' + n.dur + ' s)' : '')) : h('i', { style: 'font-style:normal;color:var(--dim)' }, 'Suite')) : n.exit === 'cond' ? (b.sinon ? 'Sinon' : 'Si ' + (b.cond || '…')) : b.text || '…'),
         m ? h('em', null, m + (m > 1 ? ' effets' : ' effet')) : null, stub, h('div.knob', { 'data-knob': q.key }));
     }));
@@ -410,9 +409,25 @@ function chapters() {
   menu(P.name, [
     { label: 'Changer de projet', sub: idx.list.length > 1 ? idx.list.length + ' projets' : 'Nouveau projet, exemple…', icon: 'list', fn: projects },
     ...P.files.map(f => ({ label: fname(f), sub: f.path + ' · ' + P.nodes.filter(n => n.file === f.id).length + ' nœuds', icon: f.id === fileId ? 'go' : 'text', fn: () => { fileId = f.id; buildPlan(); home(); } })),
-    { label: 'Nouveau chapitre', icon: 'plus', fn: () => ask('Nouveau chapitre', '', v => { const s = v.split('/').map(W.slug).filter(Boolean).join('/'); if (!s) return; const path = 'story/' + s.replace(/^story\//, '') + '.wall'; if (P.files.some(f => f.path === path)) return toast('Ce chapitre existe déjà'); const f = { id: W.uid(), path, header: '' }; P.files.push(f); fileId = f.id; commit(); buildPlan(); home(); }, { ph: 'acte_1/le_bar', hint: 'Un chapitre = un fichier .wall. « acte_1/le_bar » le range dans le dossier acte_1.' }) },
-    { label: 'Renommer « ' + fname(file(fileId)) + ' »', icon: 'pen', fn: () => ask('Emplacement du fichier', file(fileId).path, v => { if (!/\.wall$/.test(v)) v += '.wall'; if (P.files.some(f => f.path === v && f.id !== fileId)) return toast('Ce fichier existe déjà'); file(fileId).path = v; commit(); buildPlan(); }, { mono: true }) },
+    { label: 'Nouveau chapitre', icon: 'plus', fn: () => ask('Nouveau chapitre', '', v => {
+      const parts = v.split('/').map(x => x.trim()).filter(x => W.slug(x)); if (!parts.length) return;
+      const path = 'story/' + parts.map(W.slug).join('/').replace(/^story\//, '') + '.wall'; if (P.files.some(f => f.path === path)) return toast('Ce chapitre existe déjà');
+      const f = { id: W.uid(), path, name: parts[parts.length - 1].replace(/^./, c => c.toUpperCase()), header: '' }; P.files.push(f); fileId = f.id; commit(); buildPlan(); home();
+    }, { ph: 'Le bar', hint: 'Ses nœuds s\'appelleront le_bar.001, le_bar.002… Pour le ranger dans un dossier : « acte_1/le_bar ».' }) },
+    { label: 'Nom et fichier de « ' + fname(file(fileId)) + ' »', icon: 'pen', fn: chapterForm },
+    P.nodes.some(n => n.file === fileId) && { label: 'Renuméroter les nœuds', sub: 'Dans l\'ordre de lecture : ' + W.filePrefix(file(fileId)) + '.001, .002…', icon: 'list', fn: () => sure('Renuméroter « ' + fname(file(fileId)) + ' » ?', 'Tous les nœuds du chapitre sont numérotés dans l\'ordre de lecture. Les liens et les conditions suivent. Les titres restent.', 'Renuméroter', () => { W.renumber(P, fileId); commit(); drawPlan(); toast('Nœuds renumérotés'); }, true) },
     P.files.length > 1 && { label: 'Supprimer « ' + fname(file(fileId)) + ' »', icon: 'trash', danger: true, fn: () => sure('Supprimer ce chapitre ?', 'Ses nœuds disparaissent du projet. Tu peux encore annuler ensuite.', 'Supprimer', () => { W.removeNodes(P, P.nodes.filter(n => n.file === fileId).map(n => n.id)); P.files = P.files.filter(f => f.id !== fileId); fileId = P.files[0].id; commit(); buildPlan(); home(); }) }]);
+}
+
+function chapterForm() {
+  const f = file(fileId); let sync = baseName(f.path) === W.slug(fname(f)) + '.wall';      // le fichier suit le nom tant qu'il lui ressemble
+  const nm = h('input', { value: fname(f), placeholder: 'Intro', oninput: () => { if (sync) pt.value = f.path.replace(/[^/]+$/, (W.slug(nm.value) || 'chapitre') + '.wall'); show(); } }), pt = h('input.mono', { value: f.path, ...RAWKB, oninput: () => { sync = false; } }), ex = h('p.dim.sm', { style: 'margin-top:8px' });
+  const show = () => { const x = W.filePrefix({ name: nm.value, path: f.path }); ex.textContent = 'Nœuds : ' + x + '.001, ' + x + '.002…'; }; show();
+  const s = sheet('Chapitre', h('label.f', { style: 'margin-top:0' }, 'Nom'), nm, ex, h('label.f', null, 'Fichier dans le jeu'), pt, h('button.btn', { style: 'margin-top:16px', onclick: () => {
+    const v = nm.value.trim(); let q = pt.value.trim(); if (!v || !q) return toast('Il manque le nom ou le fichier');
+    if (!/\.wall$/.test(q)) q += '.wall'; if (P.files.some(g => g.path === q && g !== f)) return toast('Ce fichier existe déjà');
+    W.renameFile(P, f, v); f.path = q; s.close(); commit(); buildPlan();
+  } }, 'Enregistrer'));
 }
 
 /* ---------- Écriture d'un nœud ---------- */
@@ -434,7 +449,7 @@ function drawEditor(top, focus) {
     h('button.btn.danger', { style: 'margin-top:10px', onclick: () => dropNode(n) }, icon('trash'), 'Supprimer ce nœud'));
   E.replaceChildren(h('div.top', null,
     h('button', { onclick: closeEditor, 'aria-label': 'Retour au plan' }, icon('back')),
-    h('input', { value: n.title, placeholder: title({ ...n, title: '' }), 'aria-label': 'Titre du nœud', enterkeyhint: 'done', onkeydown: e => { if (e.key === 'Enter') e.target.blur(); }, oninput: e => { n.title = e.target.value; commit(true); }, onchange: () => { if (n.auto) W.renameLabel(P, n, W.autoLabel(P, n)); commit(); const f = $('#lab'); if (f) f.value = n.label; } }),
+    h('input', { value: n.title, placeholder: title({ ...n, title: '' }), 'aria-label': 'Titre du nœud', enterkeyhint: 'done', onkeydown: e => { if (e.key === 'Enter') e.target.blur(); }, oninput: e => { n.title = e.target.value; commit(true); }, onchange: () => commit() }),
     h('button', { onclick: () => nodeMenu(n), 'aria-label': 'Plus d\'options' }, icon('more')),
     h('button.done', { onclick: closeEditor }, 'OK')), body);
   body.querySelectorAll('textarea').forEach(grow);
@@ -454,7 +469,7 @@ function nodeMenu(n, plan) {
     { label: 'Lire à partir d\'ici', icon: 'play', fn: () => { if (openId) closeEditor(); startPlay(n.id); } },
     { label: 'Voir le code .wall', icon: 'text', fn: () => code(n.label, W.writeNode(P, n)) },
     { label: 'Dupliquer', icon: 'copy', fn: () => { const m = JSON.parse(JSON.stringify(n)); m.id = W.uid(); m.x += 30; m.y += W.nodeHeight(n) + 30; m.trig = null; m.auto = true; m.pre = ''; m.title = n.title ? n.title + ' (copie)' : ''; const fresh = ls => ls.forEach(l => { l.id = W.uid(); }); fresh(m.lines); m.branches.forEach(b => { b.id = W.uid(); fresh(b.lines); }); m.label = W.autoLabel(P, m); P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); } },
-    P.files.length > 1 && { label: 'Déplacer dans un autre chapitre', icon: 'go', fn: () => menu('Vers quel chapitre ?', P.files.filter(f => f.id !== n.file).map(f => ({ label: fname(f), icon: 'text', fn: () => { n.file = f.id; fileId = f.id; free(n); commit(); if (openId) drawEditor(); else { buildPlan(); goTo(n); } } }))) },
+    P.files.length > 1 && { label: 'Déplacer dans un autre chapitre', icon: 'go', fn: () => menu('Vers quel chapitre ?', P.files.filter(f => f.id !== n.file).map(f => ({ label: fname(f), icon: 'text', fn: () => { n.file = f.id; fileId = f.id; if (n.auto) W.renameLabel(P, n, W.autoLabel(P, n)); free(n); commit(); if (openId) drawEditor(); else { buildPlan(); goTo(n); } } }))) },
     { label: 'Supprimer ce nœud', icon: 'trash', danger: true, fn: () => dropNode(n) }]);
 }
 
@@ -777,7 +792,7 @@ function drawPlay(stay) {
   const back = () => { play.inputs.pop(); replay(); }, again = () => { play.inputs = []; replay(); };
   const w = play.wait, todo = play.S.todo;
   const end = w ? h('div.choices', null, w.bub && h('div.dim.sm', { style: 'padding-bottom:8px' }, 'Pensées'),
-      w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : '') + (o.tint ? '.t-' + o.tint : ''), { onclick: () => { play.inputs.push(i); choose(play, i); drawPlay(); } }, o.color && dot(o.color), h('span', null, inked(o.text)))))
+      w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : '') + (o.tint ? '.t-' + o.tint : ''), { onclick: () => { play.inputs.push(i); choose(play, i); drawPlay(); } }, h('span', null, inked(o.text)))))
     : h('div.choices.stack', null, h('p.endw', null, todo ? 'La suite est à écrire' : 'Fin'),
       todo && h('button.btn', { onclick: () => openEditor(play.S.at) }, icon('pen'), 'Écrire la suite'),
       play.inputs.length > 0 && h('button.btn' + (todo ? '.alt' : ''), { onclick: back }, 'Changer le dernier choix'),
@@ -872,7 +887,7 @@ function importWall(got) {
   if (clash.length) sure('Remplacer ' + clash.map(g => baseName(g.path)).join(', ') + ' ?', 'Le contenu importé prend la place de la version dans l\'app.', 'Remplacer', go); else go();
 }
 function pasteForm() {
-  const nm = h('input.mono', { placeholder: 'intro_001.wall', value: fname(file(fileId)) + '.wall', ...RAWKB }), t = h('textarea.mono', { rows: 9, placeholder: '=== intro.001\n…', style: 'overflow:auto', ...RAWKB });
+  const nm = h('input.mono', { placeholder: 'intro_001.wall', value: baseName(file(fileId).path), ...RAWKB }), t = h('textarea.mono', { rows: 9, placeholder: '=== intro.001\n…', style: 'overflow:auto', ...RAWKB });
   const s = sheet('Coller un .wall', h('label.f', { style: 'margin-top:0' }, 'Nom du fichier'), nm, h('label.f', null, 'Contenu'), t, h('button.btn', { style: 'margin-top:14px', onclick: () => { if (!t.value.trim() || !nm.value.trim()) return toast('Il manque le nom ou le contenu'); s.close(); importWall([{ name: nm.value.trim(), text: t.value }]); } }, 'Importer'));
 }
 function exportPage() {

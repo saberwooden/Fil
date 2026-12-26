@@ -94,10 +94,19 @@ const DEFAULT_ACTIONS = () => [
   { id: uid(), name: 'Sort', code: 'cache {perso}' },
 ];
 function newProject(name) {
-  const f = { id: uid(), path: 'story/chapitre_1.wall', header: '' };
+  const f = { id: uid(), path: 'story/chapitre_1.wall', name: 'Chapitre 1', header: '' };
   return { v: 1, name: name || 'Mon histoire', chars: [], acts: DEFAULT_ACTIONS(), contacts: [], places: [], persoPath: 'story/personnages.wall', persoRaw: '', keepPos: true, files: [f], nodes: [], updated: 0 };
 }
-const filePrefix = f => cleanLabel(f.path.split('/').pop().replace(/\.wall$/i, '')) || 'scene';
+const baseOf = f => f.path.split('/').pop().replace(/\.wall$/i, '');
+const pretty = s => s.replace(/_/g, ' ').trim().replace(/^./, c => c.toUpperCase());
+/** Nom technique du chapitre : « Intro » → intro, et ses nœuds s'appellent intro.001, intro.002… */
+const filePrefix = f => slug(f.name || baseOf(f)).replace(/^(?=\d)/, 'c') || 'scene';
+/** Nom d'un chapitre importé : le début le plus fréquent de ses labels, sinon le nom du fichier sans son numéro. */
+function guessName(p, f) {
+  const k = {}; p.nodes.forEach(n => { if (n.file === f.id && !n.auto && n.label.includes('.')) { const a = n.label.split('.')[0]; k[a] = (k[a] || 0) + 1; } });
+  const best = Object.keys(k).sort((a, b) => k[b] - k[a])[0];
+  return pretty(best || baseOf(f).replace(/_0\d+$/, '')) || 'Chapitre';
+}
 function newNode(p, fileId, o) {
   const n = Object.assign({ id: uid(), file: fileId, x: 0, y: 0, title: '', label: '', auto: true, pre: '', trig: null, lines: [], exit: 'next', to: null, branches: [], dur: '' }, o || {});
   if (!n.label) n.label = autoLabel(p, n);
@@ -109,12 +118,45 @@ function uniqueLabel(p, base, exceptId) {
   while (used.has(l)) l = base + '_' + k++;
   return l;
 }
+const pad = k => String(k).padStart(3, '0');
+/** Prochain numéro libre du chapitre : intro.004 après intro.003 (ou intro.003.suite). */
 function autoLabel(p, n) {
-  const pre = filePrefix(p.files.find(f => f.id === n.file));
-  if (slug(n.title)) return uniqueLabel(p, pre + '.' + slug(n.title), n.id);
-  const used = new Set(p.nodes.filter(m => m.id !== n.id).map(m => m.label));
-  let k = 1; while (used.has(pre + '.n' + k)) k++;
-  return pre + '.n' + k;
+  const pre = filePrefix(p.files.find(f => f.id === n.file)) + '.'; let k = 0;
+  p.nodes.forEach(m => { const x = m.id !== n.id && m.label.startsWith(pre) && /^\d+/.exec(m.label.slice(pre.length)); if (x) k = Math.max(k, +x[0]); });
+  return pre + pad(k + 1);
+}
+/** Ordre de lecture d'un chapitre : un nœud vient après tous ceux qui y mènent (hors retours en arrière). */
+function readingOrder(p, fileId) {
+  const ns = p.nodes.filter(n => n.file === fileId), by = new Map(ns.map(n => [n.id, n])), inc = new Set(), out = [], seen = new Set();
+  ns.forEach(n => ports(n).forEach(q => { if (q.to !== n.id) inc.add(q.to); }));
+  const rank = n => n.trig && n.trig.debut ? 0 : !inc.has(n.id) ? 1 : 2;
+  const visit = n => { seen.add(n.id); [...ports(n)].reverse().forEach(q => { const m = by.get(q.to); if (m && !seen.has(m.id)) visit(m); }); out.unshift(n); };
+  const roots = [...ns].sort((a, b) => rank(a) - rank(b) || a.y - b.y || a.x - b.x), first = roots.filter(n => rank(n) < 2);
+  first.reverse().forEach(n => { if (!seen.has(n.id)) visit(n); });
+  const loops = []; roots.forEach(n => { if (!seen.has(n.id)) { const k = out.length; visit(n); loops.push(...out.splice(0, out.length - k)); } });
+  return [...out, ...loops];
+}
+/** Renumérote tout le chapitre dans l'ordre de lecture ; les liens et les conditions suivent. */
+function renumber(p, fileId) {
+  const f = p.files.find(x => x.id === fileId), pre = filePrefix(f) + '.', order = readingOrder(p, fileId);
+  const taken = new Set(p.nodes.filter(n => n.file !== fileId && n.label.startsWith(pre)).map(n => (/^\d+/.exec(n.label.slice(pre.length)) || [''])[0]).filter(Boolean).map(Number));
+  order.forEach(n => { const s = n.label.split('.').pop(); if (!n.title && !n.auto && !/^[a-z]?\d+$/.test(s)) n.title = pretty(s); });   // « apres_coupe » devient un titre
+  order.forEach((n, i) => renameLabel(p, n, 'tmp_fil.' + i));
+  let k = 0; order.forEach(n => { do k++; while (taken.has(k)); renameLabel(p, n, pre + pad(k)); n.auto = true; });
+  const rest = p.nodes.filter(n => n.file !== fileId), at = p.nodes.findIndex(n => n.file === fileId);
+  p.nodes = [...rest.slice(0, Math.max(0, at)), ...order, ...rest.slice(Math.max(0, at))];
+}
+/** Change le nom d'un chapitre ; ses nœuds « ancien.xxx » deviennent « nouveau.xxx ». */
+function renameFile(p, f, name) {
+  const old = filePrefix(f) + '.'; f.name = name; const neu = filePrefix(f) + '.'; if (neu === old) return;
+  p.nodes.filter(n => n.file === f.id && n.label.startsWith(old)).forEach(n => renameLabel(p, n, neu + n.label.slice(old.length)));
+}
+/** Projets d'avant les noms de chapitres : nomme les chapitres et numérote les nœuds nommés par l'app. */
+function upgradeNames(p) {
+  p.files.forEach(f => {
+    if (f.name) return; f.name = guessName(p, f);
+    p.nodes.filter(n => n.file === f.id && n.auto).sort((a, b) => a.x - b.x || a.y - b.y).forEach(n => renameLabel(p, n, autoLabel(p, n)));
+  });
 }
 const newBranch = o => Object.assign({ id: uid(), text: '', cond: '', color: 'gris', opts: '', lines: [], to: null }, o || {});
 const newLine = (t, o) => Object.assign({ id: uid(), t }, o || {});
@@ -441,6 +483,7 @@ function importFile(p, path, text) {
     delete n._pos;
     fill(ctx, n, body, scenes[i+1] ? scenes[i+1].node.id : '@fin', n);
   });
+  if (!f.name) f.name = guessName(p, f);
   resolveRefs(p);
   if (!placed) layout(p, f.id);
   return { kind: 'story', file: f.id, nodes: p.nodes.filter(n => n.file === f.id).length };
@@ -766,6 +809,6 @@ function check(p) {
   return out;
 }
 
-root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, TINTS, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS };
+root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, TINTS, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, renumber, renameFile, upgradeNames, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS };
 if (typeof module !== 'undefined') module.exports = root.Wall;
 })(typeof window !== 'undefined' ? window : globalThis);
