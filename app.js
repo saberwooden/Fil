@@ -483,7 +483,7 @@ function linkArea(n, l, ph, at) {
   let glue = -1;                                  // espace ajouté après un nom : retiré si l'on tape une virgule ou un point
   const t = area('.story', l.text, ph, () => {
     if (glue > 0 && t.selectionStart === glue + 1 && /^ [.,…)]$/.test(t.value.slice(glue - 1, glue + 1))) { t.value = t.value.slice(0, glue - 1) + t.value.slice(glue); t.setSelectionRange(glue, glue); }
-    glue = -1; l.text = t.value; draw();
+    glue = -1; l.text = t.value; draw(); fillRow();
   }, at), tags = h('div.tags'), row = h('div.help', { hidden: true });
   const tag = (x, on) => { const s = new Set(l.tags || []); on ? s.add(x) : s.delete(x); if (s.size) l.tags = [...s]; else delete l.tags; };
   const draw = () => {
@@ -499,8 +499,25 @@ function linkArea(n, l, ph, at) {
     t.value = l.text = b + ins + e; if (x[0] === 'l') tag(x, true);
     grow(t); draw(); commit(); t.focus(); t.setSelectionRange(a + ins.length, a + ins.length); glue = ins.endsWith(' ') ? a + ins.length : -1;
   };
+  /* « @di » cherche un personnage, « /cui » un lieu : { from, sign, q, hits } */
+  const token = () => {
+    const at = t.selectionStart, m = /(?:^|[\s(«“"'’\-])([@/])([\p{L}\p{N}_]{0,24})$/u.exec(t.value.slice(0, at)); if (!m || t.selectionEnd !== at) return null;
+    const q = W.fold(m[2]), ok = txt => W.fold(txt).split(/[^a-z0-9]+/).some(k => k.startsWith(q)) || W.fold(txt).startsWith(q), here = W.nodeRefs(P, n);
+    const all = m[1] === '@' ? P.chars.map(x => 'c:' + x.id).filter(x => ok(refName(x))) : P.places.map(x => 'l:' + x).filter(x => ok(placeName(x.slice(2)) + ' ' + placeWord(x.slice(2))));
+    return { from: at - m[2].length - 1, sign: m[1], q: m[2], hits: all.sort((a, b) => here.has(b) - here.has(a)) };
+  };
+  const take = (k, x) => { t.setSelectionRange(k.from, k.from + 1 + k.q.length); put(x); fillRow(); };
+  t.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.isComposing) return; const k = token(); if (k && k.q && k.hits.length) { e.preventDefault(); e.stopImmediatePropagation(); take(k, k.hits[0]); } }, true);
+  t.addEventListener('click', () => { if (!row.hidden) fillRow(); });
   const chip = (x, fn) => h('button.chip.sm', { onpointerdown: e => e.preventDefault(), onclick: () => fn(x) }, refDot(x), h('span', null, x[0] !== 'l' ? refName(x) : P.places.some(y => y !== x.slice(2) && placeWord(y) === placeWord(x.slice(2))) ? placeName(x.slice(2)) : placeWord(x.slice(2))));
   const fillRow = () => {
+    const k = token(); row.scrollLeft = 0;
+    if (k) {
+      const nm = k.q && k.q.replace(/^./, ch => ch.toUpperCase()), end = v => take(k, v), press = e => e.preventDefault();
+      row.replaceChildren(...k.hits.map((x, i) => h('button.chip.sm' + (k.q && !i ? '.on' : ''), { onpointerdown: press, onclick: () => take(k, x) }, refDot(x), h('span', null, refName(x)))),
+        h('button.chip.sm.add', { onpointerdown: press, onclick: () => k.sign === '@' ? charForm(null, x => end('c:' + x.id), nm) : placeForm(null, v => end('l:' + v), nm) }, icon('plus'), nm && !k.hits.length ? 'Créer « ' + nm + ' »' : k.sign === '@' ? 'Nouveau personnage' : 'Nouveau lieu'));
+      return;
+    }
     const here = W.nodeRefs(P, n), first = (a, b) => here.has(b) - here.has(a);
     row.replaceChildren(...P.chars.map(c => 'c:' + c.id).sort(first).map(x => chip(x, put)), ...P.places.map(x => 'l:' + x).sort(first).map(x => chip(x, put)),
       h('button.chip.sm.add', { onpointerdown: e => e.preventDefault(), onclick: () => menu('Ajouter à la liste et au texte', [{ label: 'Nouveau personnage', icon: 'plus', fn: () => newChar(id => { fillRow(); put('c:' + id); }) }, { label: 'Nouveau lieu', icon: 'plus', fn: () => placeForm(null, v => { fillRow(); put('l:' + v); }) }]) }, icon('plus'), 'Nouveau'),
@@ -535,7 +552,7 @@ function lineEl(n, lines, l, i) {
   if (l.t === 'say') {
     const c = chr(l.who);
     head = [who('Narration'), c && h('button.who.soft', { onclick: () => pickExpr(c, l.expr, v => { l.expr = v; redraw(l.id); }) }, l.expr ? l.expr.replace(/_/g, ' ') : 'expression')];
-    body = linkArea(n, l, l.who ? 'Réplique…' : 'Narration…', { 'data-f': l.id, enterkeyhint: 'enter', onkeydown: enter });
+    body = linkArea(n, l, (l.who ? 'Réplique…' : 'Narration…') + '  @ perso, / lieu', { 'data-f': l.id, enterkeyhint: 'enter', onkeydown: enter });
   } else if (l.t === 'act') {
     const a = P.acts.find(x => x.id === l.act);
     head = [(!a || (a.code || '{perso}').includes('{perso}')) && who(a && W.needsWho(a) ? '' : 'Personne'), h('button.chip.sm', { onclick: () => pickAct(l.act, v => { l.act = v; redraw(); }) }, h('span', null, a ? a.name : 'Choisir une action'))];
@@ -643,8 +660,8 @@ function listsPage() {
         h('p.dim.sm', { style: 'margin-top:12px' }, 'Chaque lieu doit exister sous le même identifiant dans le jeu, sinon Godot signalera une erreur.')],
       listTab === 'flags' && [flagNames().map(f => h('button.it', { onclick: () => menu(f, [...new Set([...(u.set[f] || []), ...(u.read[f] || [])])].map(id => ({ label: title(node(id)), sub: [u.set[f]?.has(id) && 'posé', u.read[f]?.has(id) && 'testé'].filter(Boolean).join(' et '), icon: 'go', fn: () => openEditor(id) }))) }, h('span', null, f, h('small', null, 'posé ' + (u.set[f]?.size || 0) + ' fois, testé ' + (u.read[f]?.size || 0) + ' fois')))), !flagNames().length && h('p.dim', null, 'Un jalon retient un fait (« a menti ») pour s\'en servir dans une condition. Ajoute-en un dans un nœud avec « Autre… ».')]));
 }
-function placeForm(old, done) {
-  const [a, b] = (old || '').split(':'), u = old ? W.placeUse(P, old) : [];
+function placeForm(old, done, preset) {
+  const [a, b] = (old || preset || '').split(':'), u = old ? W.placeUse(P, old) : [];
   const loc = h('input', { value: a || '', placeholder: 'Bar', ...RAWKB, oninput: () => show() }), room = h('input', { value: b || '', placeholder: 'Cabine', ...RAWKB, oninput: () => show() });
   let own = !!(old && (P.placeNames || {})[old]);
   const word = h('input', { value: old ? placeWord(old) : '', placeholder: 'arrière-salle', ...RAWKB, oninput: () => { own = !!word.value.trim(); } });
@@ -666,8 +683,8 @@ function placeForm(old, done) {
   if (!old) loc.focus();
 }
 const pickPlace = (cur, ok) => pick('Quel lieu ?', [...P.places].sort().map(x => ({ id: x, name: placeName(x) })), cur, ok, { label: 'Nouveau lieu', fn: f => placeForm(null, f) });
-function charForm(c, done) {
-  const isNew = !c, d = c ? { ...c, exprs: [...c.exprs] } : { name: '', color: Object.keys(W.PALETTE)[P.chars.length % 5], exprs: [] };
+function charForm(c, done, preset) {
+  const isNew = !c, d = c ? { ...c, exprs: [...c.exprs] } : { name: preset || '', color: Object.keys(W.PALETTE)[P.chars.length % 5], exprs: [] };
   const nm = h('input', { value: d.name, placeholder: 'Prénom', autocapitalize: 'words' });
   const cols = h('div.chips'), drawCols = () => cols.replaceChildren(...Object.keys(W.PALETTE).map(k => h('button.chip' + (d.color === k ? '.on' : ''), { onclick: () => { d.color = k; drawCols(); } }, dot(W.PALETTE[k]), k)), h('button.chip' + (W.PALETTE[d.color] ? '' : '.on'), { onclick: () => ask('Couleur', W.PALETTE[d.color] ? '#' : d.color, v => { if (/^#[0-9a-f]{6}$/i.test(v)) { d.color = v.toLowerCase(); drawCols(); } else toast('Attendu : #rrggbb'); }, { mono: true }) }, !W.PALETTE[d.color] && dot(d.color), 'autre'));
   const ex = h('input', { value: d.exprs.join(', '), placeholder: 'neutre, triste, sourit', ...RAWKB }); drawCols();
