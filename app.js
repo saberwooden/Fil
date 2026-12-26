@@ -251,6 +251,7 @@ function cardEl(n, bad) {
       else if (node(to) && node(to).file !== n.file) stub = h('div.stub', null, fname(file(node(to).file)) + ' · ' + title(node(to)));
       return h('div.prt', { 'data-port': q.key },
         b && n.exit === 'bulles' && dot(W.BUBBLES[b.color] || W.BUBBLES.gris),
+        b && n.exit === 'choix' && b.tint && dot(W.TINTS[b.tint]),
         h('span', null, !b ? (n.exit === 'bulles' ? h('i', { style: 'font-style:normal;color:var(--dim)' }, 'Après les bulles' + (n.dur ? ' (' + n.dur + ' s)' : '')) : h('i', { style: 'font-style:normal;color:var(--dim)' }, 'Suite')) : n.exit === 'cond' ? (b.sinon ? 'Sinon' : 'Si ' + (b.cond || '…')) : b.text || '…'),
         m ? h('em', null, m + (m > 1 ? ' effets' : ' effet')) : null, stub, h('div.knob', { 'data-knob': q.key }));
     }));
@@ -265,7 +266,7 @@ function drawWires() {
   P.nodes.forEach(n => { if (n.file !== fileId) return; W.ports(n).forEach(q => {
     const t = W.isRef(q.to) && node(q.to); if (!t || t.file !== fileId) return;
     const c = curve(n.x + G.W, W.portY(n, q.key), t.x, t.y + G.HEAD / 2);
-    const col = q.b && n.exit === 'bulles' ? ` style="stroke:${W.BUBBLES[q.b.color] || ''}"` : '';
+    const hue = q.b && (n.exit === 'bulles' ? W.BUBBLES[q.b.color] : n.exit === 'choix' && q.b.tint && W.TINTS[q.b.tint]), col = hue ? ` style="stroke:${hue}"` : '';
     s += `<path class="w" d="${c.d}"${col}/>`;
     m += `<g class="mid" data-from="${n.id}" data-key="${q.key}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`;
   }); });
@@ -357,6 +358,8 @@ function setExit(n, kind) {
   else if (kind === 'choix') { while (B.length < 2) B.push(W.newBranch()); if (!B.some(b => b.to)) B[0].to = old || null; n.branches = B; n.to = null; }
   else if (kind === 'cond') { if (!B.length) B.push(W.newBranch({ to: old || null })); n.branches = [...B, W.newBranch({ sinon: true, to: n.exit === 'bulles' ? n.to : null })]; n.to = null; }
   else { while (B.length < 2) B.push(W.newBranch()); n.branches = B; if (n.exit !== 'bulles') n.to = n.exit === 'next' ? n.to : null; if (!n.dur) n.dur = '20'; }
+  if (kind === 'bulles') n.branches.forEach(b => { if (b.tint && b.color === 'gris') b.color = b.tint; });
+  if (kind === 'choix' && n.exit === 'bulles') n.branches.forEach(b => { if (W.TINTS[b.color]) b.tint = b.color; });
   n.exit = kind;
 }
 function free(n) {
@@ -625,7 +628,8 @@ function exitEl(n) {
         !b.sinon && { label: 'Supprimer', icon: 'trash', danger: true, fn: () => { B.splice(i, 1); redraw(); } }]) }, icon('more'));
       return h('div.br', null,
         kind === 'cond' ? h('div.t', null, h('b', { style: 'flex:1;padding-left:2px' }, b.sinon ? 'Sinon' : i ? 'Sinon si' : 'Si'), !b.sinon && opt)
-          : h('div.t', null, kind === 'bulles' && h('button', { 'aria-label': 'Couleur de la bulle', onclick: () => pick('Type de pensée', [['gris', 'Neutre'], ['bleu', 'Choix positif'], ['rouge', 'Choix négatif'], ['rose', 'Pensée intrusive']].map(([k, t]) => ({ id: k, name: t, color: W.BUBBLES[k] })), b.color, v => { b.color = v; redraw(); }) }, h('i.dot', { style: 'margin:0;width:20px;height:20px;background:' + (W.BUBBLES[b.color] || W.BUBBLES.gris) })), area('.story', b.text, kind === 'choix' ? 'Option ' + (i + 1) : 'Pensée ' + (i + 1), v => { b.text = v.replace(/\n/g, ' '); }, { 'data-f': b.id, enterkeyhint: 'enter', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); const m = W.newBranch(); B.splice(i + 1, 0, m); redraw(m.id); } } }), opt),
+          : h('div.t', null, kind === 'choix' && h('button', { 'aria-label': 'Couleur du choix', onclick: () => pick('Couleur du choix', [['blanc', 'Blanc'], ['rose', 'Rose'], ['bleu', 'Bleu']].map(([k, t]) => ({ id: k, name: t, color: W.TINTS[k] })), b.tint || 'blanc', v => { if (v === 'blanc') delete b.tint; else b.tint = v; redraw(); }) }, h('i.dot.big', { style: 'background:' + (W.TINTS[b.tint] || W.TINTS.blanc) })),
+            kind === 'bulles' && h('button', { 'aria-label': 'Couleur de la bulle', onclick: () => pick('Type de pensée', [['gris', 'Neutre'], ['bleu', 'Choix positif'], ['rouge', 'Choix négatif'], ['rose', 'Pensée intrusive']].map(([k, t]) => ({ id: k, name: t, color: W.BUBBLES[k] })), b.color, v => { b.color = v; redraw(); }) }, h('i.dot', { style: 'margin:0;width:20px;height:20px;background:' + (W.BUBBLES[b.color] || W.BUBBLES.gris) })), area('.story', b.text, kind === 'choix' ? 'Option ' + (i + 1) : 'Pensée ' + (i + 1), v => { b.text = v.replace(/\n/g, ' '); }, { 'data-f': b.id, enterkeyhint: 'enter', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); const m = W.newBranch(); B.splice(i + 1, 0, m); redraw(m.id); } } }), opt),
         kind === 'cond' && !b.sinon && condEl(b.cond, v => { b.cond = v; }),
         kind !== 'cond' && (b.cond || showAll[b.id]) && h('div.sub', null, h('div.dim.sm', { style: 'padding-bottom:4px' }, 'Visible seulement si'), condEl(b.cond, v => { b.cond = v; })),
         b.opts && h('button.lnk', { onclick: () => bubbleOpts(b) }, icon('pen'), b.opts),
@@ -773,7 +777,7 @@ function drawPlay(stay) {
   const back = () => { play.inputs.pop(); replay(); }, again = () => { play.inputs = []; replay(); };
   const w = play.wait, todo = play.S.todo;
   const end = w ? h('div.choices', null, w.bub && h('div.dim.sm', { style: 'padding-bottom:8px' }, 'Pensées'),
-      w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : ''), { onclick: () => { play.inputs.push(i); choose(play, i); drawPlay(); } }, o.color && dot(o.color), h('span', null, inked(o.text)))))
+      w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : '') + (o.tint ? '.t-' + o.tint : ''), { onclick: () => { play.inputs.push(i); choose(play, i); drawPlay(); } }, o.color && dot(o.color), h('span', null, inked(o.text)))))
     : h('div.choices.stack', null, h('p.endw', null, todo ? 'La suite est à écrire' : 'Fin'),
       todo && h('button.btn', { onclick: () => openEditor(play.S.at) }, icon('pen'), 'Écrire la suite'),
       play.inputs.length > 0 && h('button.btn' + (todo ? '.alt' : ''), { onclick: back }, 'Changer le dernier choix'),

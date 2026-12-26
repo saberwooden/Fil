@@ -7,6 +7,8 @@ const COMMANDS = ['decor','montre','cache','attends','jalon','emotion','va','app
 const AXES = { confidence:'Confiance', lucidity:'Lucidité', pride:'Fierté', openness:'Ouverture', energy:'Énergie', sexuality:'Sexualité assumée' };
 const PALETTE = { ambre:'#e8b45a', sarcelle:'#3fd0c9', corail:'#ff7a7d', lavande:'#b7a6f0', danger:'#ff4d4f', encre:'#e9ecf0' };
 const BUBBLES = { gris:'#8c98a4', bleu:'#5892ef', rouge:'#ff4d4f', rose:'#ef80bc' };
+/** Couleur d'une option de choix (b.tint). Sans valeur : blanc. Écrite en commentaire : # @rose */
+const TINTS = { blanc:'#ffffff', rose:BUBBLES.rose, bleu:BUBBLES.bleu };
 const BUBBLE_ALIAS = { positif:'bleu', negatif:'rouge', neutre:'gris', intrusif:'rose' };
 const QUOTES = { '"':['"','”'], '«':['»'], '“':['”','"'] };
 const isSpace = c => c === ' ' || c === '\t' || c === '\u00a0' || c === '\u202f';
@@ -250,7 +252,7 @@ function writeNode(p, n) {
     else {
       out.push('', 'choix');
       B.forEach(b => {
-        out.push(I + '* ' + quote(b.text || '…') + (okCond(b.cond) ? ' si ' + b.cond.trim() : ''));
+        out.push(I + '* ' + quote(b.text || '…') + (okCond(b.cond) ? ' si ' + b.cond.trim() : '') + (b.tint && TINTS[b.tint] ? '   # @' + b.tint : ''));
         writeLines(p, b.lines, I + I, out);
         out.push(I + I + goto(p, b.to));
       });
@@ -529,7 +531,9 @@ function readOption(ctx, k, after, n) {
   const src = k.text.slice(1), tk = tokenize(src);
   const b = newBranch({ text: tk[0] && tk[0].q ? tk[0].s : '' });
   if (tk[1] && tk[1].s === 'si') b.cond = src.slice(tk[1].end).trim();
-  if (k.note) b.lines.push(newLine('note', { text: k.note }));
+  const tm = /^@(rose|bleu)(?:\s+|$)/.exec(k.note || ''), note = tm ? k.note.slice(tm[0].length) : k.note;
+  if (tm) b.tint = tm[1];
+  if (note) b.lines.push(newLine('note', { text: note }));
   fillBranch(ctx, b, k.kids, after, n);
   return b;
 }
@@ -762,6 +766,6 @@ function check(p) {
   return out;
 }
 
-root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS };
+root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, TINTS, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS };
 if (typeof module !== 'undefined') module.exports = root.Wall;
 })(typeof window !== 'undefined' ? window : globalThis);

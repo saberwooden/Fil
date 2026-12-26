@@ -104,7 +104,7 @@ function* run(id, S) {
       while (to === undefined) {
         guard = 0;
         const vis = n.branches.filter(b => !b.cond || !b.cond.trim() || val(b.cond, false));
-        const opts = vis.map(b => ({ text: plain(fill(b.text)) || '…', seen: seen.has(b), color: n.exit === 'bulles' && W.BUBBLES[b.color] }));
+        const opts = vis.map(b => ({ text: plain(fill(b.text)) || '…', seen: seen.has(b), tint: n.exit === 'choix' ? (W.TINTS[b.tint] ? b.tint : 'blanc') : '', color: n.exit === 'bulles' && W.BUBBLES[b.color] }));
         if (n.exit === 'bulles' && (n.dur || !vis.length)) opts.push({ text: 'Laisser passer le temps', wait: 1 });
         if (!opts.length) { yield { k: 'fx', text: 'Aucune option disponible.' }; return 'fin'; }
         const i = yield { k: 'choice', opts, bub: n.exit === 'bulles' }, b = vis[i];
@@ -136,7 +136,7 @@ function flow(play, input) {
   while (!r.done && r.value.k !== 'choice') { play.log.push(r.value); r = play.it.next(); }
   play.over = !!r.done; play.wait = r.done ? null : r.value;
 }
-function choose(play, i) { play.log.push({ k: 'pick', text: play.wait.opts[i].text }); flow(play, i); }
+function choose(play, i) { play.log.push({ k: 'pick', text: play.wait.opts[i].text, tint: play.wait.opts[i].tint }); flow(play, i); }
 /** Le récit en éléments affichables ; `pick` est le dernier choix fait. */
 function story(log, details) {
   const name = id => (chr(id) || { name: id }).name, col = id => dot(colorOf((chr(id) || {}).color));
@@ -144,7 +144,7 @@ function story(log, details) {
   const ps = log.map(e => {
     const same = who; who = null;
     if (e.k === 'say') { who = e.who || null; return h('p.story', null, e.who && same !== e.who && h('span.sp', null, col(e.who), nameEl(e.who), details && e.expr && h('span.dim', { style: 'font-weight:500' }, e.expr.replace(/_/g, ' '))), rich(e.text, e.tags)); }
-    if (e.k === 'pick') return pick = h('p.pick', null, inked(e.text));
+    if (e.k === 'pick') return pick = h('p.pick' + (e.tint ? '.t-' + e.tint : ''), null, inked(e.text));
     if (e.k === 'act') return h('p.did', null, e.who && [nameEl(e.who), ' : '], e.text);
     if (e.k === 'son') return h('p.did', null, e.text);
     if (e.k === 'tel') return h('p.tel' + (e.out ? '.out' : ''), null, h('small', null, (e.out ? 'À ' : 'De ') + name(e.who)), rich(e.text, e.tags));
@@ -180,7 +180,7 @@ function readable(P, start) {
     if (n.exit === 'next' || n.exit === 'bulles') m.to = ref(n.to);
     if (n.exit === 'bulles') m.dur = n.dur;
     if (n.exit !== 'next') n.branches.forEach(link);
-    if (n.exit !== 'next') m.branches = n.branches.map(b => ({ text: b.text || undefined, cond: b.cond || undefined, sinon: b.sinon || undefined, color: n.exit === 'bulles' ? b.color : undefined, lines: lines(b.lines), to: ref(b.to) }));
+    if (n.exit !== 'next') m.branches = n.branches.map(b => ({ text: b.text || undefined, cond: b.cond || undefined, sinon: b.sinon || undefined, color: n.exit === 'bulles' ? b.color : undefined, tint: (n.exit === 'choix' && b.tint) || undefined, lines: lines(b.lines), to: ref(b.to) }));
     out.push(m);
   }
   return { fil: 1, name: P.name, start: 'n0', chars: P.chars.filter(c => chars.has(c.id)).map(c => ({ id: c.id, name: c.name, color: c.color })), acts: [...acts.values()], places: places.size ? [...places].map(x => [x, W.placeWord(P, x), (P.placeColors || {})[x]]) : undefined, nodes: out };

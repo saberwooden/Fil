@@ -20,7 +20,7 @@ function draw() {
   try { localStorage.setItem(key, JSON.stringify(play.inputs)); } catch (e) {}
   const { ps, pick } = story(play.log, false), w = play.wait;
   const back = () => { play.inputs.pop(); begin(play); draw(); }, again = () => start([]);
-  const end = w ? h('div.choices', null, w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : ''), { onclick: () => { play.inputs.push(i); choose(play, i); draw(); } }, o.color && dot(o.color), h('span', null, inked(o.text)))))
+  const end = w ? h('div.choices', null, w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : '') + (o.tint ? '.t-' + o.tint : ''), { onclick: () => { play.inputs.push(i); choose(play, i); draw(); } }, o.color && dot(o.color), h('span', null, inked(o.text)))))
     : h('div.choices.stack', null, h('p.endw', null, play.S.todo ? 'À suivre…' : 'Fin'), play.inputs.length > 0 && h('button.btn', { onclick: back }, 'Changer le dernier choix'), h('button.btn.alt', { onclick: again }, 'Relire depuis le début'));
   const pg = h('div.page.read', null, h('div.log', null, !play.inputs.length && h('h1', { style: 'margin-bottom:20px' }, P.name), ps), end);
   view.replaceChildren(h('div.rbar', null, h('span', { style: 'text-align:left;padding-left:12px' }, P.name), play.inputs.length > 0 && h('button', { style: 'width:auto;padding:0 12px;font-weight:700;color:var(--accent)', onclick: back }, 'Revenir')), pg);
