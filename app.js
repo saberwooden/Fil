@@ -1,0 +1,770 @@
+/* Interface. Les données (P) sont un simple objet JSON, voir wall.js. */
+{
+'use strict';
+const W = window.Wall, G = W.G, NS = 'http://www.w3.org/2000/svg';
+const $ = (s, r = document) => r.querySelector(s);
+const inClaude = !!window.claude || /claudeusercontent|claude\.ai/.test(location.hostname);
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+/* ---------- Outils d'affichage ---------- */
+function h(tag, at, ...kids) {
+  const [name, ...cls] = tag.split('.'), e = document.createElement(name || 'div');
+  if (cls.length) e.className = cls.join(' ');
+  if (name === 'button') e.type = 'button';
+  for (const k in at || {}) {
+    const v = at[k];
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'value') e.value = v;
+    else if (k === 'style') e.style.cssText = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  kids.flat(3).forEach(c => { if (c != null && c !== false) e.append(c.nodeType ? c : String(c)); });
+  return e;
+}
+const ICON = {
+  plan: 'M4 5h6v5H4zM14 14h6v5h-6zM14 4h6v5h-6zM10 7.5h4M7 10v6.5h7', list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
+  play: 'M7 4.5v15l12-7.5z', out: 'M12 15V4M8 7.5 12 4l4 3.5M5 12v7h14v-7', plus: 'M12 5v14M5 12h14', undo: 'M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3', redo: 'm16 5 4 4-4 4M20 9H10a6 6 0 0 0 0 12h3',
+  fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', tidy: 'M4 4h5v5H4zM4 15h5v5H4zM15 9.5h5v5h-5zM9 6.5h3v11H9M12 12h3', down: 'm6 9 6 6 6-6', back: 'm15 5-7 7 7 7', more: 'M5 12h.01M12 12h.01M19 12h.01',
+  find: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4.5 4.5', go: 'M5 12h14M13 6l6 6-6 6', trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', up: 'M12 19V5M6 11l6-6 6 6', dn: 'M12 5v14M6 13l6 6 6-6',
+  link: 'M9 15 15 9M10.5 6.5l2-2a4.5 4.5 0 0 1 6.5 6.5l-2 2M13.5 17.5l-2 2A4.5 4.5 0 0 1 5 13l2-2', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', x: 'M6 6l12 12M18 6 6 18', stop: 'M6 6h12v12H6z', cut: 'M6 6l12 12M8 8a2.5 2.5 0 1 1-3.5-3.5A2.5 2.5 0 0 1 8 8zM8 16a2.5 2.5 0 1 0-3.5 3.5A2.5 2.5 0 0 0 8 16zM18 6 8 16', loop: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5',
+  fork: 'M4 12h6M10 12c4 0 3-6 9-6M10 12c4 0 3 6 9 6', cond: 'M12 4l8 8-8 8-8-8zM12 9v3.5M12 15.5h.01', bub: 'M4 11a7 6 0 0 1 14 0 7 6 0 0 1-10 5l-3 1 .7-2.6A6 6 0 0 1 4 11M19 18.5h.01M21 21h.01', text: 'M5 6h14M5 11h14M5 16h8',
+};
+function icon(n) { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(NS, 'path'); p.setAttribute('d', ICON[n]); if (n === 'more' || n === 'list') p.setAttribute('stroke-width', '2.6'); s.append(p); return s; }
+const dot = c => h('i.dot', { style: 'background:' + c });
+let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2200); }
+const plain = s => String(s).replace(/\[\/?[a-z][^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
+const colorOf = c => W.PALETTE[c] || (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '#8c98a4');
+
+/* ---------- Données, sauvegarde, annulation ---------- */
+const KEY = 'fil-projet';
+let P, last = '', undo = [], redo = [], view = 'plan', fileId, openId = null, cam = { x: 20, y: 90, z: 1 };
+let dbp = null;
+const db = () => dbp = dbp || new Promise((ok, no) => { const r = indexedDB.open('fil', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const idbSet = async v => { const d = await db(); await new Promise((ok, no) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, KEY); t.oncomplete = ok; t.onerror = () => no(t.error); }); };
+const idbGet = async () => { const d = await db(); return new Promise((ok, no) => { const r = d.transaction('kv').objectStore('kv').get(KEY); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); };
+function store(s) {
+  let a = true; try { localStorage.setItem(KEY, s); } catch (e) { a = false; try { localStorage.removeItem(KEY); } catch (e2) {} }
+  idbSet(s).catch(() => { if (!a) toast('Enregistrement impossible : exporte une sauvegarde'); });
+}
+/** À appeler après chaque changement. `soft` : frappe au clavier, regroupée. */
+let softT = 0;
+function commit(soft) {
+  if (soft) { clearTimeout(softT); softT = setTimeout(() => { softT = 0; commit(); }, 450); return; }
+  clearTimeout(softT); softT = 0;
+  const probe = JSON.stringify({ ...P, updated: 0 });
+  if (probe === last) return;
+  if (last) { undo.push(last); if (undo.length > 60) undo.shift(); }
+  redo = []; last = probe; P.updated = Date.now();
+  store(JSON.stringify(P));
+  paint();
+}
+function restore(from, to) {
+  if (softT) commit();
+  if (!from.length) return;
+  to.push(last); last = from.pop(); P = JSON.parse(last); P.updated = Date.now(); store(JSON.stringify(P));
+  if (!P.files.some(f => f.id === fileId)) fileId = P.files[0].id;
+  if (openId && !node(openId)) closeEditor(); else if (openId) drawEditor();
+  paint();
+}
+function setProject(p) { P = p; last = ''; undo = []; redo = []; fileId = P.files[0].id; openId = null; $('#editor').hidden = true; commit(); home(); }
+addEventListener('pagehide', () => { if (softT) commit(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && softT) commit(); });
+
+const node = id => P.nodes.find(n => n.id === id);
+const file = id => P.files.find(f => f.id === id);
+const fname = f => f.path.split('/').pop().replace(/\.wall$/i, '');
+const chr = id => P.chars.find(c => c.id === id);
+function lineText(l) {
+  switch (l.t) {
+    case 'say': return plain(l.text) || '…';
+    case 'act': { const a = P.acts.find(x => x.id === l.act); return a ? a.name : 'Action supprimée'; }
+    case 'jalon': return l.name + ((l.op || '=') === '=' ? (l.val && l.val !== 'vrai' ? ' = ' + l.val : '') : ' ' + l.op + ' ' + l.val);
+    case 'emo': return Object.keys(l.ax || {}).filter(k => l.ax[k]).map(k => W.AXES[k] + ' ' + (l.ax[k] > 0 ? '+' : '') + String(l.ax[k]).replace('.', ',')).join(', ') || 'Émotion';
+    case 'wait': return 'Pause ' + String(l.sec || 0).replace('.', ',') + ' s';
+    case 'tel': return (l.dir === 'out' ? 'Envoie à ' : 'Reçoit de ') + (l.who || '…') + ' : ' + plain(l.text);
+    case 'lieu': return 'Va à ' + (l.place || '…');
+    case 'call': return 'Appelle ' + (l.to ? nameOf(l.to) : '…');
+    default: return l.text.split('\n')[0];
+  }
+}
+function title(n) {
+  if (n.title) return n.title;
+  const l = n.lines.find(x => x.t === 'say' && plain(x.text)) || n.lines.find(x => x.t !== 'note');
+  if (l) return lineText(l);
+  const b = n.exit !== 'next' && n.branches.find(x => x.text || x.cond);
+  if (b) return n.exit === 'cond' ? 'Si ' + b.cond : b.text;
+  return 'Sans titre';
+}
+function nameOf(to) {
+  if (!to) return 'À écrire';
+  if (to === '@fin') return 'Fin de la scène'; if (to === '@retour') return 'Retour à l\'appel'; if (to === '@suite') return 'Termine les bulles';
+  if (to[0] === '#') return to.slice(1) + ' introuvable';
+  const n = node(to); return n ? title(n) : '?';
+}
+
+/* ---------- Feuilles (menus et formulaires) ---------- */
+function sheet(ttl, ...body) {
+  const v = h('div.veil', { onclick: e => { if (e.target === v) close(); } }, h('div.sheet', { role: 'dialog', 'aria-label': ttl }, ttl && h('h3', null, ttl), ...body));
+  const close = () => v.remove(); v.close = close;
+  $('#sheets').append(v); return v;
+}
+function menu(ttl, items) {
+  const s = sheet(ttl, items.filter(Boolean).map(i => h('button.it' + (i.danger ? '.danger' : ''), { onclick: () => { s.close(); i.fn(); } }, i.dot ? dot(i.dot) : i.icon ? icon(i.icon) : null, h('span', null, i.label, i.sub && h('small', null, i.sub)))));
+  return s;
+}
+function ask(ttl, val, ok, { ph = '', btn = 'Valider', hint = '', mono } = {}) {
+  const inp = h('input' + (mono ? '.mono' : ''), { value: val || '', placeholder: ph, enterkeyhint: 'done', ...(mono ? RAWKB : {}), onkeydown: e => { if (e.key === 'Enter') go(); } });
+  const go = () => { const v = inp.value.trim(); if (!v) return; s.close(); ok(v); };
+  const s = sheet(ttl, inp, hint && h('p.dim.sm', { style: 'margin:8px 2px 0' }, hint), h('button.btn', { style: 'margin-top:14px', onclick: go }, btn));
+  inp.focus(); inp.select();
+}
+function sure(ttl, txt, btn, ok) { const s = sheet(ttl, h('p', null, txt), h('button.btn', { style: 'background:var(--err);color:var(--card)', onclick: () => { s.close(); ok(); } }, btn), h('button.btn.alt', { style: 'margin-top:8px', onclick: () => s.close() }, 'Annuler')); }
+const RAWKB = { autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', autocomplete: 'off' };
+
+/** Choix dans une liste, avec ajout sur place. */
+function pick(ttl, opts, cur, ok, add) {
+  const s = sheet(ttl, h('div.chips', null,
+    opts.map(o => h('button.chip' + (o.id === cur ? '.on' : ''), { onclick: () => { s.close(); ok(o.id); } }, o.color && dot(o.color), h('span', null, o.name))),
+    add && h('button.chip.add', { onclick: () => { s.close(); add.fn(ok); } }, icon('plus'), add.label)));
+}
+const newChar = ok => charForm(null, c => ok(c.id));
+const newAct = ok => actForm(null, a => ok(a.id));
+const pickChar = (cur, ok, none) => pick('Qui ?', [none && { id: '', name: none }, ...P.chars.map(c => ({ id: c.id, name: c.name, color: colorOf(c.color) }))].filter(Boolean), cur, ok, { label: 'Nouveau personnage', fn: newChar });
+const pickAct = (cur, ok) => pick('Quelle action ?', P.acts.map(a => ({ id: a.id, name: a.name })), cur, ok, { label: 'Nouvelle action', fn: newAct });
+const pickExpr = (c, cur, ok) => pick('Expression de ' + c.name, [{ id: '', name: 'Sans changer' }, ...c.exprs.map(x => ({ id: x, name: x.replace(/_/g, ' ') }))], cur, ok, { label: 'Nouvelle expression', fn: r => ask('Nouvelle expression', '', v => { v = W.slug(v); if (!v || W.COMMANDS.includes(v)) return toast('Ce mot est réservé par le format'); if (!c.exprs.includes(v)) c.exprs.push(v); r(v); }, { ph: 'triste', hint: 'Nom de l\'image dans persos/' + c.id + '/.' }) });
+const pickStr = (ttl, key, cur, ok, ph, hint) => pick(ttl, P[key].map(x => ({ id: x, name: x })), cur, ok, { label: 'Ajouter', fn: r => ask(ttl, '', v => { v = W.fold(v).replace(/\s+/g, key === 'places' ? ':' : '_'); if (!P[key].includes(v)) P[key].push(v); r(v); }, { ph, hint, mono: true }) });
+const flagNames = () => { const u = W.flagUse(P); return [...new Set([...Object.keys(u.set), ...Object.keys(u.read)])].sort(); };
+const pickFlag = (cur, ok) => pick('Quel jalon ?', flagNames().map(x => ({ id: x, name: x })), cur, ok, { label: 'Nouveau jalon', fn: r => ask('Nouveau jalon', '', v => { v = W.cleanLabel(v); if (v) r(v); }, { ph: 'intro.a_menti', mono: true, hint: 'Un point sépare le fil et le détail.' }) });
+function pickNode(ttl, ok, except) {
+  const inp = h('input', { placeholder: 'Chercher un titre, une réplique…', oninput: () => draw() }), box = h('div');
+  const all = P.nodes.filter(n => n.id !== except).sort((a, b) => (b.file === fileId) - (a.file === fileId));
+  const draw = () => {
+    const q = W.fold(inp.value.trim());
+    const hit = all.filter(n => !q || W.fold(n.title + ' ' + n.label + ' ' + n.lines.map(lineText).join(' ') + n.branches.map(b => b.text).join(' ')).includes(q)).slice(0, 80);
+    box.replaceChildren(...hit.map(n => h('button.it', { onclick: () => { s.close(); ok(n); } }, h('span', null, title(n), h('small', null, fname(file(n.file)) + ' · ' + n.label)))));
+    if (!hit.length) box.append(h('p.dim', { style: 'padding-top:14px' }, 'Aucun nœud trouvé.'));
+  };
+  const s = sheet(ttl, inp, box); draw();
+}
+
+/* ---------- Plan ---------- */
+let stage, world, wires, bricks;
+function buildPlan() {
+  const f = file(fileId);
+  bricks = document.createElementNS(NS, 'svg'); bricks.id = 'bricks';
+  bricks.innerHTML = '<defs><pattern id="bp" width="96" height="64" patternUnits="userSpaceOnUse"><path d="M0 .5H96M0 32.5H96M24.5 0V32M72.5 32V64" stroke-width="1.5"/></pattern></defs><rect width="100%" height="100%" fill="url(#bp)"/>';
+  wires = document.createElementNS(NS, 'svg'); wires.id = 'wires';
+  world = h('div', { id: 'world' }, wires);
+  stage = h('div', { id: 'stage' }, bricks, world);
+  const v = $('#view'); v.replaceChildren(stage,
+    h('div.bar', null,
+      h('button.pill.ch', { onclick: chapters, 'aria-label': 'Changer de chapitre' }, h('span', null, fname(f)), icon('down')),
+      h('div.grow'),
+      h('div.pill', null,
+        h('button', { onclick: () => pickNode('Aller à un nœud', n => { goTo(n); }), 'aria-label': 'Chercher un nœud' }, icon('find')),
+        h('button', { id: 'bu', onclick: () => restore(undo, redo), 'aria-label': 'Annuler' }, icon('undo')),
+        h('button', { id: 'br', onclick: () => restore(redo, undo), 'aria-label': 'Rétablir' }, icon('redo')))),
+    h('div.pill.zoom', null,
+      h('button', { onclick: fit, 'aria-label': 'Tout voir' }, icon('fit')),
+      h('button', { onclick: () => { W.layout(P, fileId); commit(); home(); toast('Nœuds rangés'); }, 'aria-label': 'Ranger les nœuds' }, icon('tidy'))),
+    h('button', { id: 'fab', onclick: () => { const r = stage.getBoundingClientRect(); addMenu(toWorld(r.width / 2, r.height / 2), true); }, 'aria-label': 'Ajouter un nœud' }, icon('plus')));
+  gestures(); drawPlan();
+}
+const toWorld = (sx, sy) => ({ x: (sx - cam.x) / cam.z, y: (sy - cam.y) / cam.z });
+function applyCam() {
+  if (!world) return;
+  world.style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.z})`;
+  const b = Math.max(cam.z, .45); $('#bp', bricks).setAttribute('patternTransform', `translate(${cam.x} ${cam.y}) scale(${b})`);
+  wires.classList.toggle('tiny', cam.z < .5);
+}
+function fit() {
+  if (view !== 'plan' || !stage) return;
+  const ns = P.nodes.filter(n => n.file === fileId), r = stage.getBoundingClientRect();
+  if (!ns.length) { cam = { x: 20, y: 90, z: 1 }; return applyCam(); }
+  const x0 = Math.min(...ns.map(n => n.x)), y0 = Math.min(...ns.map(n => n.y)), x1 = Math.max(...ns.map(n => n.x + G.W + 130)), y1 = Math.max(...ns.map(n => n.y + W.nodeHeight(n)));
+  const top = 80, z = Math.min(1, Math.max(.16, Math.min((r.width - 30) / (x1 - x0), (r.height - top - 90) / (y1 - y0))));
+  cam = { z, x: (r.width - (x1 - x0) * z) / 2 - x0 * z, y: top + Math.max(0, (r.height - top - 90 - (y1 - y0) * z) / 2) - y0 * z };
+  applyCam();
+}
+/** Vue d'arrivée : tout le chapitre s'il reste lisible, sinon son premier nœud. */
+function home() {
+  fit(); if (view !== 'plan' || cam.z >= .55) return;
+  const ns = P.nodes.filter(n => n.file === fileId), n = ns.find(x => x.trig && x.trig.debut) || ns[0];
+  if (n) { cam.z = .8; cam.x = 24 - n.x * .8; cam.y = 96 - n.y * .8; applyCam(); }
+}
+function goTo(n) {
+  if (n.file !== fileId) { fileId = n.file; if (view === 'plan') buildPlan(); }
+  if (view !== 'plan') return;
+  const r = stage.getBoundingClientRect(); cam.z = Math.max(cam.z, .8);
+  cam.x = r.width / 2 - (n.x + G.W / 2 + 20) * cam.z; cam.y = Math.max(90, r.height * .3) - n.y * cam.z; applyCam();
+}
+function drawPlan() {
+  if (view !== 'plan' || !world) return;
+  const bad = new Set(W.check(P).filter(e => e.lvl === 'err').map(e => e.node));
+  world.querySelectorAll('.card').forEach(e => e.remove());
+  const ns = P.nodes.filter(n => n.file === fileId);
+  ns.forEach(n => world.append(cardEl(n, bad.has(n.id))));
+  $('.empty')?.remove();
+  if (!ns.length) $('#view').append(h('div.empty', null,
+    h('h1', null, P.nodes.length ? 'Chapitre vide' : 'Commence ton histoire'),
+    h('p.dim', null, 'Un nœud, c\'est un bout de scène. Relie-les pour créer les branches.'),
+    isIOS && !standalone && !inClaude && h('div.tip', null, 'Installe d\'abord l\'app : bouton Partager de Safari, puis « Sur l\'écran d\'accueil ». Ce que tu écris ici, dans Safari, ne suivra pas dans l\'app installée.'),
+    h('button.btn', { onclick: () => addNode({ x: 40, y: 40 }, 'next', true) }, icon('plus'), 'Créer le premier nœud'),
+    h('button.btn.alt', { onclick: () => { view = 'export'; paint(true); } }, 'Importer des .wall ou une sauvegarde')));
+  $('#bu').disabled = !undo.length; $('#br').disabled = !redo.length;
+  drawWires(); applyCam();
+}
+function cardEl(n, bad) {
+  const ls = W.shownLines(n), start = n.trig && (n.trig.debut || n.trig.lieu || n.trig.si);
+  return h('div.card' + (start ? '.start' : ''), { 'data-id': n.id, style: `left:${n.x}px;top:${n.y}px` },
+    h('div.hd', null, start && (() => { const i = icon('play'); i.classList.add('play'); return i; })(), h('span', null, title(n)), bad && h('i.bad'), n.exit !== 'next' && icon({ choix: 'fork', cond: 'cond', bulles: 'bub' }[n.exit])),
+    ls.length ? h('div.pv', null, ls.slice(0, G.MAXL).map(l => h('div', null, l.who && l.t !== 'tel' ? [dot(colorOf((chr(l.who) || {}).color)), h('b', null, (chr(l.who) || { name: l.who }).name), ' '] : null, l.t === 'say' ? lineText(l) : h('i', null, lineText(l)))), ls.length > G.MAXL && h('div', null, h('i', null, '+ ' + (ls.length - G.MAXL) + (ls.length - G.MAXL > 1 ? ' lignes' : ' ligne')))) : null,
+    W.ports(n).map(q => {
+      const b = q.b, m = b && b.lines.filter(l => l.t !== 'note').length, to = q.to;
+      let stub = null;
+      if (!to) stub = b && n.exit === 'bulles' ? h('div.stub', null, 'revient') : h('div.stub.todo', null, 'à écrire');
+      else if (to[0] === '@') stub = h('div.stub', null, { '@fin': 'Fin', '@retour': 'Retour', '@suite': 'sortie' }[to]);
+      else if (to[0] === '#') stub = h('div.stub.err', null, to.slice(1));
+      else if (node(to) && node(to).file !== n.file) stub = h('div.stub', null, fname(file(node(to).file)) + ' · ' + title(node(to)));
+      return h('div.prt', { 'data-port': q.key },
+        b && n.exit === 'bulles' && dot(W.BUBBLES[b.color] || W.BUBBLES.gris),
+        h('span', null, !b ? (n.exit === 'bulles' ? h('i', { style: 'font-style:normal;color:var(--dim)' }, 'Après les bulles' + (n.dur ? ' (' + n.dur + ' s)' : '')) : h('i', { style: 'font-style:normal;color:var(--dim)' }, 'Suite')) : n.exit === 'cond' ? (b.sinon ? 'Sinon' : 'Si ' + (b.cond || '…')) : b.text || '…'),
+        m ? h('em', null, m + (m > 1 ? ' effets' : ' effet')) : null, stub, h('div.knob', { 'data-knob': q.key }));
+    }));
+}
+function curve(x1, y1, x2, y2) {
+  const back = x2 < x1 + 20, d = back ? Math.min(220, 70 + Math.abs(y2 - y1) * .3 + (x1 - x2) * .15) : Math.max(36, Math.min(160, (x2 - x1) * .5));
+  const a = [x1, y1, x1 + d, y1 + (back ? 50 : 0), x2 - d, y2 - (back ? 50 : 0), x2, y2];
+  return { d: `M${a[0]} ${a[1]}C${a.slice(2).join(' ')}`, mx: (a[0] + 3 * a[2] + 3 * a[4] + a[6]) / 8, my: (a[1] + 3 * a[3] + 3 * a[5] + a[7]) / 8 };
+}
+function drawWires() {
+  let s = '', m = '';
+  P.nodes.forEach(n => { if (n.file !== fileId) return; W.ports(n).forEach(q => {
+    const t = W.isRef(q.to) && node(q.to); if (!t || t.file !== fileId) return;
+    const c = curve(n.x + G.W, W.portY(n, q.key), t.x, t.y + G.HEAD / 2);
+    const col = q.b && n.exit === 'bulles' ? ` style="stroke:${W.BUBBLES[q.b.color] || ''}"` : '';
+    s += `<path class="w" d="${c.d}"${col}/>`;
+    m += `<g class="mid" data-from="${n.id}" data-key="${q.key}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`;
+  }); });
+  wires.innerHTML = s + m + '<path class="w drag" id="dragw" d=""/>';
+}
+
+function gestures() {
+  const pts = new Map(); let mode = null, st = null, lpT = 0;
+  const at = e => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const stopLP = () => { clearTimeout(lpT); lpT = 0; };
+  const under = e => { const el = document.elementFromPoint(e.clientX, e.clientY); const c = el && el.closest('.card'); return c && c.dataset.id; };
+  stage.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    const p = at(e); pts.set(e.pointerId, p); try { stage.setPointerCapture(e.pointerId); } catch (x) {}
+    if (pts.size === 2) {
+      stopLP(); if (mode === 'link') $('#dragw').setAttribute('d', ''); if (mode === 'move') { st.n.x = st.nx; st.n.y = st.ny; drawPlan(); }
+      const [a, b] = [...pts.values()]; mode = 'pinch'; st = { d: Math.hypot(a.x - b.x, a.y - b.y), z: cam.z, w: toWorld((a.x + b.x) / 2, (a.y + b.y) / 2) }; return;
+    }
+    if (pts.size > 2) return;
+    const card = e.target.closest('.card'), knob = e.target.closest('[data-knob]'), hd = e.target.closest('.hd'), mid = e.target.closest('.mid');
+    st = { p, cx: cam.x, cy: cam.y, moved: false, id: card && card.dataset.id, card, key: (knob && knob.dataset.knob) || (e.target.closest('.stub') && e.target.closest('.prt').dataset.port), mid };
+    if (knob) mode = 'link'; else if (hd) { mode = 'move'; st.n = node(st.id); st.nx = st.n.x; st.ny = st.n.y; } else mode = 'pan';
+    if (!card && !mid) lpT = setTimeout(() => { if (mode === 'pan' && !st.moved) { mode = null; addMenu(toWorld(p.x, p.y)); } }, 480);
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    const p = at(e); pts.set(e.pointerId, p);
+    if (mode === 'pinch') {
+      const [a, b] = [...pts.values()]; if (!b) return;
+      cam.z = Math.min(1.8, Math.max(.16, st.z * Math.hypot(a.x - b.x, a.y - b.y) / st.d));
+      cam.x = (a.x + b.x) / 2 - st.w.x * cam.z; cam.y = (a.y + b.y) / 2 - st.w.y * cam.z; return applyCam();
+    }
+    if (!mode) return;
+    const dx = p.x - st.p.x, dy = p.y - st.p.y;
+    if (!st.moved && Math.hypot(dx, dy) < 8) return;
+    st.moved = true; stopLP();
+    if (mode === 'pan') { cam.x = st.cx + dx; cam.y = st.cy + dy; applyCam(); }
+    else if (mode === 'move') { st.n.x = Math.round(st.nx + dx / cam.z); st.n.y = Math.round(st.ny + dy / cam.z); st.card.classList.add('lift'); st.card.style.left = st.n.x + 'px'; st.card.style.top = st.n.y + 'px'; drawWires(); }
+    else if (mode === 'link') {
+      const n = node(st.id), w = toWorld(p.x, p.y);
+      $('#dragw').setAttribute('d', curve(n.x + G.W, W.portY(n, st.key), w.x, w.y).d);
+      const o = under(e); world.querySelectorAll('.over').forEach(c => { if (c.dataset.id !== o) c.classList.remove('over'); });
+      if (o) world.querySelector(`[data-id="${o}"]`).classList.add('over');
+    }
+  });
+  const end = e => {
+    if (!pts.has(e.pointerId)) return;
+    const p = at(e); pts.delete(e.pointerId); stopLP();
+    if (mode === 'pinch') { if (!pts.size) mode = null; return; }
+    const m = mode; mode = null; if (!m || !st) return;
+    if (e.type === 'pointercancel') { if (m === 'move') { st.n.x = st.nx; st.n.y = st.ny; } return drawPlan(); }
+    if (!st.moved) {
+      if (st.mid) return portMenu(node(st.mid.dataset.from), st.mid.dataset.key, true);
+      if (st.key) return portMenu(node(st.id), st.key);
+      if (st.id) return openEditor(st.id);
+      return;
+    }
+    if (m === 'move') { st.n.x = Math.round(st.n.x / 10) * 10; st.n.y = Math.round(st.n.y / 10) * 10; commit(); drawPlan(); }
+    if (m === 'link') {
+      const o = under(e), n = node(st.id), key = st.key, w = toWorld(p.x, p.y);
+      drawPlan();
+      if (o) { W.setPort(n, key, o); commit(); }
+      else kinds('Ajouter ici', k => createFrom(n, key, k, { x: w.x, y: w.y - 20 }));
+    }
+  };
+  stage.addEventListener('pointerup', end); stage.addEventListener('pointercancel', end);
+  stage.addEventListener('touchend', e => e.preventDefault(), { passive: false });   // évite que l'appui « traverse » vers l'écran ouvert
+  stage.addEventListener('wheel', e => {
+    e.preventDefault(); const p = at(e);
+    if (e.ctrlKey || e.metaKey) { const w = toWorld(p.x, p.y); cam.z = Math.min(1.8, Math.max(.16, cam.z * Math.exp(-e.deltaY * .01))); cam.x = p.x - w.x * cam.z; cam.y = p.y - w.y * cam.z; }
+    else { cam.x -= e.deltaX; cam.y -= e.deltaY; } applyCam();
+  }, { passive: false });
+}
+document.addEventListener('gesturestart', e => e.preventDefault());
+
+/* ---------- Créer, relier ---------- */
+const KINDS = [['next', 'Passage', 'Répliques, narration, actions, puis la suite', 'text'], ['choix', 'Choix', 'Le joueur choisit, chaque option a sa branche', 'fork'], ['cond', 'Condition', 'La suite dépend d\'un jalon ou d\'une émotion', 'cond'], ['bulles', 'Bulles de pensée', 'Des pensées passent, certaines mènent ailleurs', 'bub']];
+const kinds = (ttl, fn, extra = []) => menu(ttl, [...KINDS.map(k => ({ label: k[1], sub: k[2], icon: k[3], fn: () => fn(k[0]) })), ...extra]);
+function setExit(n, kind) {
+  if (n.exit === kind) return;
+  let B = n.branches.filter(b => !b.sinon); const old = n.exit === 'next' ? n.to : (B.find(b => W.isRef(b.to)) || n.branches.find(b => W.isRef(b.to)) || {}).to || (n.exit === 'bulles' ? n.to : null);
+  if (kind !== 'bulles') B.forEach(b => { if (b.to === '@suite') b.to = null; });
+  if (kind === 'next') { n.to = old || null; n.branches = B.filter(b => b.text || b.cond || b.lines.length); }
+  else if (kind === 'choix') { while (B.length < 2) B.push(W.newBranch()); if (!B.some(b => b.to)) B[0].to = old || null; n.branches = B; n.to = null; }
+  else if (kind === 'cond') { if (!B.length) B.push(W.newBranch({ to: old || null })); n.branches = [...B, W.newBranch({ sinon: true, to: n.exit === 'bulles' ? n.to : null })]; n.to = null; }
+  else { while (B.length < 2) B.push(W.newBranch()); n.branches = B; if (n.exit !== 'bulles') n.to = n.exit === 'next' ? n.to : null; if (!n.dur) n.dur = '20'; }
+  n.exit = kind;
+}
+function free(n) {
+  for (let k = 0; k < 60; k++) {
+    const hit = P.nodes.find(m => m !== n && m.file === n.file && m.x < n.x + G.W + 20 && m.x + G.W + 20 > n.x && m.y < n.y + W.nodeHeight(n) + 20 && m.y + W.nodeHeight(m) + 20 > n.y);
+    if (!hit) return; n.y = hit.y + W.nodeHeight(hit) + 30;
+  }
+}
+function addNode(pos, kind, first) {
+  const n = W.newNode(P, fileId, { x: Math.round(pos.x), y: Math.round(pos.y) }); setExit(n, kind);
+  if (first && !P.nodes.length) n.trig = { debut: true, lieu: '', si: '', once: true, prio: 0 };
+  P.nodes.push(n); free(n); commit(); openEditor(n.id); return n;
+}
+const addMenu = (w, center) => kinds('Ajouter un nœud', k => addNode({ x: w.x - (center ? G.W / 2 : 20), y: w.y - 20 }, k, true));
+function createFrom(n, key, kind, pos, before) {
+  const old = before ? (key === 'main' ? n.to : n.branches.find(b => b.id === key).to) : null;
+  const y = W.portY(n, key) - G.HEAD / 2;
+  if (old && node(old) && node(old).file === n.file) {
+    const t = node(old), need = n.x + 2 * (G.W + 110) - t.x;
+    if (need > 0 && t.x > n.x) P.nodes.forEach(m => { if (m.file === n.file && m.x >= t.x) m.x += need; });
+  }
+  const m = W.newNode(P, n.file, { x: Math.round(pos ? pos.x : n.x + G.W + 110), y: Math.round(pos ? pos.y : y) });
+  m.to = old; setExit(m, kind);
+  if (old && kind === 'cond') m.branches[m.branches.length - 1].to = old;
+  P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); W.setPort(n, key, m.id); free(m); commit(); openEditor(m.id); return m;
+}
+function portMenu(n, key, wire) {
+  const q = W.ports(n).find(x => x.key === key); if (!q) return;
+  const to = q.to, linked = to && to[0] !== '@' && to[0] !== '#', bub = n.exit === 'bulles' && q.b;
+  const set = v => () => { W.setPort(n, key, v); commit(); if (openId) drawEditor(); };
+  const ttl = q.b ? '« ' + (q.b.text || q.b.cond || 'Sinon') + ' »' : 'La suite';
+  if (linked) return menu(ttl, [
+    { label: 'Ouvrir « ' + nameOf(to) + ' »', icon: 'pen', fn: () => openEditor(to) },
+    ...KINDS.map(k => ({ label: 'Insérer : ' + k[1].toLowerCase(), icon: k[3], fn: () => createFrom(n, key, k[0], null, true) })),
+    { label: 'Relier ailleurs', icon: 'link', fn: () => pickNode('Relier à', m => set(m.id)()) },
+    { label: 'Couper le lien', icon: 'cut', fn: set(null) }]);
+  kinds(ttl, k => createFrom(n, key, k), [
+    { label: 'Relier à un nœud existant', icon: 'link', fn: () => pickNode('Relier à', m => set(m.id)()) },
+    bub && { label: 'La bulle revient', sub: 'Ses effets s\'appliquent, puis les bulles reprennent', icon: 'loop', fn: set(null) },
+    bub && { label: 'Termine les bulles', sub: 'L\'histoire continue après les bulles', icon: 'go', fn: set('@suite') },
+    { label: 'Fin de la scène', sub: 'Rend la main au jeu', icon: 'stop', fn: set('@fin') },
+    { label: 'Retour', sub: 'Si ce nœud a été appelé par un autre', icon: 'back', fn: set('@retour') },
+    to && !bub && { label: 'Laisser à écrire', icon: 'x', fn: set(null) }]);
+}
+
+/* ---------- Chapitres ---------- */
+function chapters() {
+  menu('Chapitres', [
+    ...P.files.map(f => ({ label: fname(f), sub: f.path + ' · ' + P.nodes.filter(n => n.file === f.id).length + ' nœuds', icon: f.id === fileId ? 'go' : 'text', fn: () => { fileId = f.id; buildPlan(); home(); } })),
+    { label: 'Nouveau chapitre', icon: 'plus', fn: () => ask('Nouveau chapitre', '', v => { const s = v.split('/').map(W.slug).filter(Boolean).join('/'); if (!s) return; const path = 'story/' + s.replace(/^story\//, '') + '.wall'; if (P.files.some(f => f.path === path)) return toast('Ce chapitre existe déjà'); const f = { id: W.uid(), path, header: '' }; P.files.push(f); fileId = f.id; commit(); buildPlan(); home(); }, { ph: 'acte_1/le_bar', hint: 'Un chapitre = un fichier .wall. « acte_1/le_bar » le range dans le dossier acte_1.' }) },
+    { label: 'Renommer « ' + fname(file(fileId)) + ' »', icon: 'pen', fn: () => ask('Emplacement du fichier', file(fileId).path, v => { if (!/\.wall$/.test(v)) v += '.wall'; if (P.files.some(f => f.path === v && f.id !== fileId)) return toast('Ce fichier existe déjà'); file(fileId).path = v; commit(); buildPlan(); }, { mono: true }) },
+    P.files.length > 1 && { label: 'Supprimer « ' + fname(file(fileId)) + ' »', icon: 'trash', danger: true, fn: () => sure('Supprimer ce chapitre ?', 'Ses nœuds disparaissent du projet. Tu peux encore annuler ensuite.', 'Supprimer', () => { W.removeNodes(P, P.nodes.filter(n => n.file === fileId).map(n => n.id)); P.files = P.files.filter(f => f.id !== fileId); fileId = P.files[0].id; commit(); buildPlan(); home(); }) }]);
+}
+
+/* ---------- Écriture d'un nœud ---------- */
+function openEditor(id) { if (softT) commit(); openId = id; const e = $('#editor'); e.hidden = false; fileId = node(id).file; drawEditor(true); }
+function closeEditor() { if (softT) commit(); const n = node(openId); openId = null; $('#editor').hidden = true; if (view === 'plan') { if (n) { buildPlan(); const r = stage.getBoundingClientRect(), x = n.x * cam.z + cam.x, y = n.y * cam.z + cam.y; if (x < 0 || y < 60 || x > r.width - 120 || y > r.height - 120) goTo(n); } } }
+const grow = t => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
+function area(cls, val, ph, set, at = {}) { const t = h('textarea' + cls, { rows: 1, placeholder: ph, value: val, ...at, oninput: e => { set(t.value); grow(t); commit(true); } }); return t; }
+function drawEditor(top, focus) {
+  const n = node(openId), E = $('#editor'); if (!n) return;
+  const sc = $('.scroll', E), keep = top || !sc ? 0 : sc.scrollTop;
+  const from = P.nodes.filter(m => W.ports(m).some(q => q.to === n.id) || (() => { let f = 0; W.eachLines(m, ls => ls.forEach(l => { if (l.t === 'call' && l.to === n.id) f = 1; })); return f; })());
+  const body = h('div.scroll', null,
+    h('div.from', null, h('span.dim.sm', null, from.length ? 'Vient de' : n.trig && (n.trig.debut || n.trig.lieu || n.trig.si) ? 'Se lance tout seul' : 'Rien n\'y mène encore'), from.map(m => h('button.chip.sm', { onclick: () => openEditor(m.id) }, h('span', { style: 'max-width:190px' }, title(m))))),
+    linesEl(n, n.lines, true),
+    h('h2', null, 'Et ensuite'),
+    h('div.seg', { role: 'tablist' }, [['next', 'Suite'], ['choix', 'Choix'], ['cond', 'Condition'], ['bulles', 'Bulles']].map(([k, t]) => h('button' + (n.exit === k ? '.on' : ''), { role: 'tab', 'aria-selected': String(n.exit === k), onclick: () => { setExit(n, k); commit(); drawEditor(); } }, t))),
+    n.exit === 'next' ? destEl(n, 'main') : exitEl(n),
+    trigEl(n));
+  E.replaceChildren(h('div.top', null,
+    h('button', { onclick: closeEditor, 'aria-label': 'Retour au plan' }, icon('back')),
+    h('input', { value: n.title, placeholder: title({ ...n, title: '' }), 'aria-label': 'Titre du nœud', enterkeyhint: 'done', onkeydown: e => { if (e.key === 'Enter') e.target.blur(); }, oninput: e => { n.title = e.target.value; commit(true); }, onchange: () => { if (n.auto) W.renameLabel(P, n, W.autoLabel(P, n)); commit(); const f = $('#lab'); if (f) f.value = n.label; } }),
+    h('button', { onclick: () => nodeMenu(n), 'aria-label': 'Plus d\'options' }, icon('more')),
+    h('button.done', { onclick: closeEditor }, 'OK')), body);
+  body.querySelectorAll('textarea').forEach(grow);
+  body.scrollTop = keep;
+  if (focus) { const f = body.querySelector(`[data-f="${focus}"]`); if (f) { f.focus(); f.setSelectionRange && f.setSelectionRange(f.value.length, f.value.length); } }
+}
+const redraw = focus => { commit(); drawEditor(false, focus); };
+function nodeMenu(n) {
+  menu(title(n), [
+    { label: 'Tester à partir d\'ici', icon: 'play', fn: () => { closeEditor(); startPlay(n.id); } },
+    { label: 'Voir le code .wall', icon: 'text', fn: () => code(n.label, W.writeNode(P, n)) },
+    { label: 'Dupliquer', icon: 'copy', fn: () => { const m = JSON.parse(JSON.stringify(n)); m.id = W.uid(); m.x += 30; m.y += W.nodeHeight(n) + 30; m.trig = null; m.auto = true; m.pre = ''; m.title = n.title ? n.title + ' (copie)' : ''; const fresh = ls => ls.forEach(l => { l.id = W.uid(); }); fresh(m.lines); m.branches.forEach(b => { b.id = W.uid(); fresh(b.lines); }); m.label = W.autoLabel(P, m); P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); } },
+    P.files.length > 1 && { label: 'Déplacer dans un autre chapitre', icon: 'go', fn: () => menu('Vers quel chapitre ?', P.files.filter(f => f.id !== n.file).map(f => ({ label: fname(f), icon: 'text', fn: () => { n.file = f.id; fileId = f.id; free(n); commit(); drawEditor(); } }))) },
+    { label: 'Supprimer ce nœud', icon: 'trash', danger: true, fn: () => { closeEditor(); W.removeNodes(P, [n.id]); commit(); toast('Nœud supprimé. Annuler : flèche en haut'); } }]);
+}
+
+const TYPES = [['say', 'Réplique'], ['nar', 'Narration'], ['act', 'Action'], ['jalon', 'Jalon', 'Retient un fait pour plus tard', 'pen'], ['emo', 'Émotion', 'Fait bouger les axes émotionnels', 'loop'], ['wait', 'Pause', 'En secondes', 'stop'], ['tel', 'Message téléphone', 'Reçu ou envoyé', 'bub'], ['lieu', 'Changer de lieu', '', 'go'], ['call', 'Appeler un nœud', 'Le joue, puis revient ici', 'link'], ['note', 'Note pour moi', 'Commentaire, jamais affiché en jeu', 'text'], ['raw', 'Ligne .wall libre', 'Son du mur, planche, lumière, séquence…', 'text']];
+function prevSpeaker(lines, i) { let a = null; for (let k = i - 1; k >= 0; k--) { const l = lines[k]; if (l.t === 'say' && l.who) { if (a === null) a = l.who; else if (l.who !== a) return l.who; } } return a; }
+function insert(lines, i, type) {
+  const put = l => { lines.splice(i, 0, l); redraw(l.id); };
+  if (type === 'say') { const who = prevSpeaker(lines, i) || (P.chars[0] || {}).id; if (who) return put(W.newLine('say', { who, expr: '', text: '' })); return newChar(id => put(W.newLine('say', { who: id, expr: '', text: '' }))); }
+  if (type === 'nar') return put(W.newLine('say', { who: '', expr: '', text: '' }));
+  if (type === 'act') return pickAct('', act => { const a = P.acts.find(x => x.id === act); const fin = who => put(W.newLine('act', { act, who })); if ((a.code || '{perso}').includes('{perso}')) pickChar('', fin, W.needsWho(a) ? '' : 'Personne en particulier'); else fin(''); });
+  if (type === 'jalon') return pickFlag('', name => put(W.newLine('jalon', { name, op: '=', val: 'vrai' })));
+  if (type === 'emo') return pick('Quel axe ?', Object.keys(W.AXES).map(k => ({ id: k, name: W.AXES[k] })), '', k => put(W.newLine('emo', { ax: { [k]: .1 } })));
+  if (type === 'wait') return put(W.newLine('wait', { sec: 1 }));
+  if (type === 'tel') return pickStr('Quel contact ?', 'contacts', '', who => put(W.newLine('tel', { dir: 'in', who, text: '' })), 'contact', 'L\'identifiant du contact dans le jeu.');
+  if (type === 'lieu') return pickStr('Quel lieu ?', 'places', '', place => put(W.newLine('lieu', { place })), 'lieu:piece', 'Le lieu, deux-points, la pièce.');
+  if (type === 'call') return pickNode('Appeler', n => put(W.newLine('call', { to: n.id })), openId);
+  put(W.newLine(type, { text: '' }));
+}
+const others = (lines, i) => menu('Ajouter une ligne', TYPES.slice(3).map(t => ({ label: t[1], sub: t[2], icon: t[3], fn: () => insert(lines, i, t[0]) })));
+const anyLine = (lines, i) => menu('Insérer ici', TYPES.map(t => ({ label: t[1], sub: t[2], icon: t[3] || { say: 'bub', nar: 'text', act: 'play' }[t[0]], fn: () => insert(lines, i, t[0]) })));
+function linesEl(n, lines, main) {
+  return h('div', null, lines.map((l, i) => [i || !main ? (i ? h('button.gap', { onclick: () => anyLine(lines, i), 'aria-label': 'Insérer une ligne ici' }, icon('plus')) : null) : h('button.gap', { onclick: () => anyLine(lines, 0), 'aria-label': 'Insérer une ligne ici' }, icon('plus')), lineEl(n, lines, l, i)]),
+    h('div.adds', null, TYPES.slice(0, 3).map(t => h('button.chip.add' + (main ? '' : '.sm'), { onclick: () => insert(lines, lines.length, t[0]) }, icon('plus'), t[1])), h('button.chip.add' + (main ? '' : '.sm'), { onclick: () => others(lines, lines.length) }, 'Autre…')));
+}
+function lineEl(n, lines, l, i) {
+  const del = () => { const k = lines.indexOf(l); lines.splice(k, 1); redraw(lines[k - 1] && lines[k - 1].id); };
+  const more = h('button.more', { onclick: () => menu(null, [
+    i > 0 && { label: 'Monter', icon: 'up', fn: () => { lines.splice(i, 1); lines.splice(i - 1, 0, l); redraw(); } },
+    i < lines.length - 1 && { label: 'Descendre', icon: 'dn', fn: () => { lines.splice(i, 1); lines.splice(i + 1, 0, l); redraw(); } },
+    { label: 'Dupliquer', icon: 'copy', fn: () => { const c = JSON.parse(JSON.stringify(l)); c.id = W.uid(); lines.splice(i + 1, 0, c); redraw(); } },
+    l.t !== 'note' && l.t !== 'raw' && l.c == null && { label: 'Ajouter une note', sub: 'Commentaire en bout de ligne, invisible en jeu', icon: 'pen', fn: () => { l.c = '✍️ '; redraw('c' + l.id); } },
+    lines === n.lines && i < lines.length - 1 && { label: 'Couper le nœud après cette ligne', sub: 'La suite passe dans un nouveau nœud', icon: 'cut', fn: () => split(n, i + 1) },
+    { label: 'Supprimer', icon: 'trash', danger: true, fn: del }]), 'aria-label': 'Options de la ligne' }, icon('more'));
+  const enter = e => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const k = lines.indexOf(l) + 1; const who = l.who ? prevOther(lines, k) : ''; const m = W.newLine('say', { who, expr: '', text: '' }); lines.splice(k, 0, m); redraw(m.id); }
+    if (e.key === 'Backspace' && !e.target.value) { e.preventDefault(); del(); }
+  };
+  const cmt = l.c != null && l.t !== 'note' && h('input.cmt', { value: l.c, 'data-f': 'c' + l.id, 'aria-label': 'Note', oninput: e => { l.c = e.target.value; commit(true); }, onchange: e => { if (!e.target.value.trim()) { delete l.c; redraw(); } } });
+  const who = (none) => { const c = l.who && chr(l.who); return h('button.who' + (l.who ? '' : '.soft'), { onclick: () => pickChar(l.who, v => { if (v !== l.who) l.expr = ''; l.who = v; redraw(l.id); }, none) }, l.who ? [dot(colorOf((c || {}).color)), (c || { name: l.who }).name] : none || 'Choisir qui'); };
+  let head, body;
+  if (l.t === 'say') {
+    const c = chr(l.who);
+    head = [who('Narration'), c && h('button.who.soft', { onclick: () => pickExpr(c, l.expr, v => { l.expr = v; redraw(l.id); }) }, l.expr ? l.expr.replace(/_/g, ' ') : 'expression')];
+    body = area('.story', l.text, l.who ? 'Réplique…' : 'Narration…', v => { l.text = v; }, { 'data-f': l.id, enterkeyhint: 'enter', onkeydown: enter });
+  } else if (l.t === 'act') {
+    const a = P.acts.find(x => x.id === l.act);
+    head = [(!a || (a.code || '{perso}').includes('{perso}')) && who(a && W.needsWho(a) ? '' : 'Personne'), h('button.chip.sm', { onclick: () => pickAct(l.act, v => { l.act = v; redraw(); }) }, h('span', null, a ? a.name : 'Choisir une action'))];
+  } else if (l.t === 'jalon') {
+    const val = l.val == null ? 'vrai' : l.val, op = l.op || '=', mode = op !== '=' ? op : val === 'vrai' || val === 'faux' ? val : '=';
+    head = [h('span.who.soft', null, 'Jalon'), h('button.chip.sm', { onclick: () => pickFlag(l.name, v => { l.name = v; redraw(); }) }, h('span', null, l.name))];
+    body = h('div.fields', null, [['vrai', 'vrai'], ['faux', 'faux'], ['=', '='], ['+=', '+'], ['-=', '−']].map(([k, t]) => h('button.chip.sm' + (mode === k ? '.on' : ''), { onclick: () => { if (k === 'vrai' || k === 'faux') { l.op = '='; l.val = k; } else { l.op = k; if (l.val === 'vrai' || l.val === 'faux' || l.val == null) l.val = k === '=' ? '0' : '1'; } redraw(); } }, t)), mode !== 'vrai' && mode !== 'faux' && h('input', { value: val, 'aria-label': 'Valeur', ...RAWKB, oninput: e => { l.val = e.target.value.trim(); commit(true); } }));
+  } else if (l.t === 'emo') {
+    head = [h('span.who.soft', null, 'Émotion'), h('button.lnk', { onclick: () => pick('Ajouter un axe', Object.keys(W.AXES).filter(k => !(k in l.ax)).map(k => ({ id: k, name: W.AXES[k] })), '', k => { l.ax[k] = .1; redraw(); }) }, icon('plus'), 'axe')];
+    const st = (k, d) => { l.ax[k] = Math.max(-2, Math.min(2, Math.round((l.ax[k] + d) * 100) / 100)); if (!l.ax[k]) l.ax[k] = d > 0 ? .05 : -.05; redraw(); };
+    body = h('div.fields', null, Object.keys(l.ax).map(k => h('div.step', null, h('span', null, W.AXES[k]), h('button', { onclick: () => st(k, -.05), 'aria-label': 'Moins' }, '−'), h('b', null, (l.ax[k] > 0 ? '+' : '') + String(l.ax[k]).replace('.', ',')), h('button', { onclick: () => st(k, .05), 'aria-label': 'Plus' }, '+'), Object.keys(l.ax).length > 1 && h('button', { onclick: () => { delete l.ax[k]; redraw(); }, 'aria-label': 'Retirer', style: 'font-size:16px;color:var(--dim)' }, '✕'))));
+  } else if (l.t === 'wait') {
+    head = [h('span.who.soft', null, 'Pause'), h('input', { value: String(l.sec).replace('.', ','), inputmode: 'decimal', 'data-f': l.id, style: 'width:84px;text-align:center', 'aria-label': 'Secondes', oninput: e => { l.sec = Math.max(0, parseFloat(e.target.value.replace(',', '.')) || 0); commit(true); } }), h('span.dim', { style: 'padding-left:8px' }, 'secondes')];
+  } else if (l.t === 'tel') {
+    head = [h('button.who.soft', { onclick: () => { l.dir = l.dir === 'out' ? 'in' : 'out'; redraw(); } }, l.dir === 'out' ? 'Envoie à' : 'Reçoit de', icon('loop')), h('button.chip.sm', { onclick: () => pickStr('Quel contact ?', 'contacts', l.who, v => { l.who = v; redraw(l.id); }, 'contact') }, h('span', null, l.who || 'contact'))];
+    body = area('.story', l.text, 'Message…', v => { l.text = v; }, { 'data-f': l.id });
+  } else if (l.t === 'lieu') head = [h('span.who.soft', null, 'Va à'), h('button.chip.sm', { onclick: () => pickStr('Quel lieu ?', 'places', l.place, v => { l.place = v; redraw(); }, 'lieu:piece') }, h('span', null, l.place || 'lieu'))];
+  else if (l.t === 'call') head = [h('span.who.soft', null, 'Appelle'), h('button.chip.sm', { onclick: () => pickNode('Appeler', m => { l.to = m.id; redraw(); }, n.id) }, h('span', null, nameOf(l.to)))];
+  else if (l.t === 'note') { head = [h('span.who.soft', null, 'Note')]; body = area('.note', l.text, 'Pour toi, invisible en jeu', v => { l.text = v; }, { 'data-f': l.id }); }
+  else { head = [h('span.who.soft', null, 'Ligne .wall')]; body = area('.mono', l.text, 'mur bruit "toc"', v => { l.text = v; }, { 'data-f': l.id, ...RAWKB }); }
+  return h('div.ln', null, h('div.hdl', null, head, more), body, cmt);
+}
+function prevOther(lines, k) { const w = lines[k - 1].who; for (let j = k - 2; j >= 0; j--) if (lines[j].t === 'say' && lines[j].who && lines[j].who !== w) return lines[j].who; return w; }
+function split(n, at) {
+  const m = W.newNode(P, n.file, { x: n.x + G.W + 110, y: n.y }), keep = { exit: n.exit, to: n.to, branches: n.branches, dur: n.dur };
+  P.nodes.forEach(k => { if (k.file === n.file && k !== n && k.x > n.x + 40) k.x += G.W + 110; });
+  m.lines = n.lines.splice(at); Object.assign(m, keep); Object.assign(n, { exit: 'next', branches: [], to: m.id, dur: '' });
+  P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); redraw(); toast('Nœud coupé en deux');
+}
+function destEl(n, key) {
+  const q = W.ports(n).find(x => x.key === key), to = q.to, bub = n.exit === 'bulles' && q.b;
+  const txt = !to && bub ? 'La bulle revient' : nameOf(to);
+  return h('button.dest' + (!to && !bub ? '.todo' : to && to[0] === '#' ? '.err' : ''), { onclick: () => portMenu(n, key) }, icon(!to ? (bub ? 'loop' : 'plus') : to === '@fin' ? 'stop' : 'go'), h('span', null, !to && !bub ? 'À écrire : choisir la suite' : txt), icon('down'));
+}
+function condEl(val, set, ph) {
+  const msg = h('div.msg'), chk = () => { msg.textContent = ''; if (inp.value.trim()) try { W.parseExpr(inp.value); } catch (e) { msg.textContent = e.message; } };
+  const put = t => { const a = inp.selectionStart ?? inp.value.length, l = inp.value.slice(0, a), r = inp.value.slice(inp.selectionEnd ?? a); const s = (l && !/[\s(]$/.test(l) ? ' ' : '') + t + ' '; inp.value = l + s + r.replace(/^ /, ''); inp.focus(); inp.setSelectionRange(a + s.length, a + s.length); set(inp.value); chk(); commit(true); };
+  const inp = h('input.mono', { value: val, placeholder: ph || 'a_menti et confidence >= 0.3', ...RAWKB, 'aria-label': 'Condition', oninput: () => { set(inp.value); chk(); commit(true); }, onfocus: () => { help.hidden = false; }, onblur: () => { chk(); } });
+  const b = t => h('button.chip.sm', { onpointerdown: e => e.preventDefault(), onclick: () => put(t) }, t);
+  const help = h('div', { hidden: true }, h('div.help', null, ['et', 'ou', 'non', '>=', '<=', '==', '!='].map(b)), h('div.help', null, flagNames().map(b), Object.keys(W.AXES).map(b), h('button.chip.sm', { onpointerdown: e => e.preventDefault(), onclick: () => pickNode('A déjà vu quel nœud ?', n => put('vu.' + n.label)) }, 'vu…')));
+  chk(); return h('div', null, inp, msg, help);
+}
+const showAll = {};
+function exitEl(n) {
+  const kind = n.exit, B = n.branches;
+  return h('div', null,
+    kind === 'bulles' && h('div.row', { style: 'margin-bottom:12px' }, h('span', { style: 'flex:1;font-weight:600' }, 'Durée du moment'), h('input', { value: n.dur, inputmode: 'decimal', placeholder: '∞', style: 'width:84px;text-align:center', 'aria-label': 'Durée en secondes', oninput: e => { n.dur = e.target.value.replace(',', '.').replace(/[^\d.]/g, ''); commit(true); } }), h('span.dim', null, 's')),
+    B.map((b, i) => {
+      const last = kind === 'cond' ? B.length - 2 : B.length - 1;
+      const opt = h('button', { 'aria-label': 'Options', onclick: () => menu(null, [
+        i > 0 && !b.sinon && { label: 'Monter', icon: 'up', fn: () => { B.splice(i, 1); B.splice(i - 1, 0, b); redraw(); } },
+        i < last && { label: 'Descendre', icon: 'dn', fn: () => { B.splice(i, 1); B.splice(i + 1, 0, b); redraw(); } },
+        kind !== 'cond' && !b.cond && { label: 'Afficher sous condition', icon: 'cond', fn: () => { showAll[b.id] = 1; redraw(); } },
+        kind === 'bulles' && { label: 'Réglages de la bulle', sub: 'Taille, durée, chance, zone…', icon: 'pen', fn: () => bubbleOpts(b) },
+        !b.sinon && { label: 'Supprimer', icon: 'trash', danger: true, fn: () => { B.splice(i, 1); redraw(); } }]) }, icon('more'));
+      return h('div.br', null,
+        kind === 'cond' ? h('div.t', null, h('b', { style: 'flex:1;padding-left:2px' }, b.sinon ? 'Sinon' : i ? 'Sinon si' : 'Si'), !b.sinon && opt)
+          : h('div.t', null, kind === 'bulles' && h('button', { 'aria-label': 'Couleur de la bulle', onclick: () => pick('Type de pensée', [['gris', 'Neutre'], ['bleu', 'Choix positif'], ['rouge', 'Choix négatif'], ['rose', 'Pensée intrusive']].map(([k, t]) => ({ id: k, name: t, color: W.BUBBLES[k] })), b.color, v => { b.color = v; redraw(); }) }, h('i.dot', { style: 'margin:0;width:20px;height:20px;background:' + (W.BUBBLES[b.color] || W.BUBBLES.gris) })), area('.story', b.text, kind === 'choix' ? 'Option ' + (i + 1) : 'Pensée ' + (i + 1), v => { b.text = v.replace(/\n/g, ' '); }, { 'data-f': b.id, enterkeyhint: 'enter', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); const m = W.newBranch(); B.splice(i + 1, 0, m); redraw(m.id); } } }), opt),
+        kind === 'cond' && !b.sinon && condEl(b.cond, v => { b.cond = v; }),
+        kind !== 'cond' && (b.cond || showAll[b.id]) && h('div.sub', null, h('div.dim.sm', { style: 'padding-bottom:4px' }, 'Visible seulement si'), condEl(b.cond, v => { b.cond = v; })),
+        b.opts && h('button.lnk', { onclick: () => bubbleOpts(b) }, icon('pen'), b.opts),
+        b.lines.length ? h('div.sub', null, linesEl(n, b.lines)) : h('button.lnk', { onclick: () => anyLine(b.lines, 0) }, icon('plus'), kind === 'cond' ? 'Lignes ou effets' : 'Effets de ce choix'),
+        destEl(n, b.id));
+    }),
+    h('button.btn.alt', { onclick: () => { const m = W.newBranch(); kind === 'cond' ? B.splice(B.length - 1, 0, m) : B.push(m); redraw(m.id); } }, icon('plus'), { choix: 'Ajouter une option', cond: 'Ajouter un « sinon si »', bulles: 'Ajouter une bulle' }[kind]),
+    kind === 'bulles' && [h('label.f', null, 'Après les bulles'), destEl(n, 'main')]);
+}
+function bubbleOpts(b) {
+  let v = ' ' + b.opts + ' '; const inp = h('input.mono', { value: b.opts, placeholder: 'grand 6s 40%', ...RAWKB, oninput: () => mark() });
+  const tog = (w, grp) => { let t = inp.value.split(/\s+/).filter(Boolean); const on = t.includes(w); t = t.filter(x => !grp.includes(x)); if (!on) t.push(w); inp.value = t.join(' '); mark(); };
+  const chips = ['petit', 'grand', '2s', '6s', '10s', '40%', '70%'].map(w => h('button.chip', { 'data-w': w, onclick: () => tog(w, /s$/.test(w) ? ['2s', '6s', '10s'] : /%/.test(w) ? ['40%', '70%'] : ['petit', 'grand']) }, w));
+  const mark = () => { const t = inp.value.split(/\s+/); chips.forEach(c => c.classList.toggle('on', t.includes(c.dataset.w))); };
+  const s = sheet('Réglages de la bulle', h('div.chips', { style: 'margin-bottom:12px' }, chips), inp, h('p.dim.sm', { style: 'margin-top:8px' }, 'Aussi : #nom, apres nom, hasard, zone, emplacement, portrait, comme dans le guide du moteur.'), h('button.btn', { style: 'margin-top:8px', onclick: () => { b.opts = inp.value.trim(); s.close(); redraw(); } }, 'Valider')); mark();
+}
+function toggle(txt, val, set) { const b = h('button.tog', { role: 'switch', 'aria-checked': String(!!val), onclick: () => { val = !val; b.setAttribute('aria-checked', String(val)); set(val); } }, h('span', null, txt), h('i')); return b; }
+let trigOpen = false;
+function trigEl(n) {
+  const T = () => n.trig = n.trig || { debut: false, lieu: '', si: '', once: false, prio: 0 }, t = n.trig || {};
+  const pl = (t.lieu || '').split(/\s+/).filter(Boolean);
+  const d = h('details', { open: trigOpen, ontoggle: () => { trigOpen = d.open; } }, h('summary', null, 'Déclenchement et nom technique'),
+    toggle('Se lance au début de la partie', t.debut, v => { T().debut = v; redraw(); }),
+    toggle('Une seule fois par partie', t.once, v => { T().once = v; commit(); }),
+    h('label.f', null, 'Quand le joueur entre dans'),
+    h('div.chips', null, pl.map(x => h('button.chip', { onclick: () => { T().lieu = pl.filter(y => y !== x).join(' '); redraw(); } }, h('span', null, x), ' ✕')), h('button.chip.add', { onclick: () => pickStr('Quel lieu ?', 'places', '', v => { if (!pl.includes(v)) T().lieu = [...pl, v].join(' '); redraw(); }, 'lieu:piece', 'Le lieu, deux-points, la pièce.') }, icon('plus'), 'Lieu')),
+    h('label.f', null, 'Seulement si'), condEl(t.si || '', v => { T().si = v; }),
+    h('label.f', null, 'Priorité'), h('input', { value: t.prio || '', placeholder: '0', inputmode: 'numeric', style: 'width:110px', oninput: e => { T().prio = parseInt(e.target.value, 10) || 0; commit(true); } }),
+    h('label.f', null, 'Nom technique'), h('input.mono', { id: 'lab', value: n.label, ...RAWKB, onchange: e => { const v = W.cleanLabel(e.target.value); if (v && v !== n.label) { n.auto = false; W.renameLabel(P, n, v); commit(); } e.target.value = n.label; } }),
+    h('p.dim.sm', { style: 'margin-top:6px' }, 'Le « === nom » du fichier. Les liens suivent si tu le changes.'));
+  return d;
+}
+
+/* ---------- Listes ---------- */
+let listTab = 'chars';
+function uses(fn) { let k = 0; P.nodes.forEach(n => W.eachLines(n, ls => ls.forEach(l => { if (fn(l)) k++; }))); return k; }
+function listsPage() {
+  const u = listTab === 'flags' && W.flagUse(P);
+  return h('div.page', null, h('h1', { style: 'margin-bottom:14px' }, 'Listes'),
+    h('div.seg', null, [['chars', 'Personnages'], ['acts', 'Actions'], ['flags', 'Jalons']].map(([k, t]) => h('button' + (listTab === k ? '.on' : ''), { onclick: () => { listTab = k; paint(true); } }, t))),
+    h('div', null,
+      listTab === 'chars' && [P.chars.map(c => h('button.it', { onclick: () => charForm(c) }, dot(colorOf(c.color)), h('span', null, c.name, h('small', null, c.id + (c.exprs.length ? ' · ' + c.exprs.join(', ') : ''))), h('span.dim.sm', { style: 'flex:none' }, String(uses(l => l.who === c.id && l.t !== 'tel'))))), h('button.btn', { style: 'margin-top:14px', onclick: () => charForm(null) }, icon('plus'), 'Nouveau personnage')],
+      listTab === 'acts' && [P.acts.map(a => h('button.it', { onclick: () => actForm(a) }, h('span', null, a.name, h('small.mono', { style: 'font-size:13px' }, a.code || 'evenement {perso}.' + W.slug(a.name))), h('span.dim.sm', { style: 'flex:none' }, String(uses(l => l.act === a.id))))), h('button.btn', { style: 'margin-top:14px', onclick: () => actForm(null) }, icon('plus'), 'Nouvelle action')],
+      listTab === 'flags' && [flagNames().map(f => h('button.it', { onclick: () => menu(f, [...new Set([...(u.set[f] || []), ...(u.read[f] || [])])].map(id => ({ label: title(node(id)), sub: [u.set[f]?.has(id) && 'posé', u.read[f]?.has(id) && 'testé'].filter(Boolean).join(' et '), icon: 'go', fn: () => openEditor(id) }))) }, h('span', null, f, h('small', null, 'posé ' + (u.set[f]?.size || 0) + ' fois, testé ' + (u.read[f]?.size || 0) + ' fois')))), !flagNames().length && h('p.dim', null, 'Un jalon retient un fait (« a menti ») pour s\'en servir dans une condition. Ajoute-en un dans un nœud avec « Autre… ».')]));
+}
+function charForm(c, done) {
+  const isNew = !c, d = c ? { ...c, exprs: [...c.exprs] } : { name: '', color: Object.keys(W.PALETTE)[P.chars.length % 5], exprs: [] };
+  const nm = h('input', { value: d.name, placeholder: 'Prénom', autocapitalize: 'words' });
+  const cols = h('div.chips'), drawCols = () => cols.replaceChildren(...Object.keys(W.PALETTE).map(k => h('button.chip' + (d.color === k ? '.on' : ''), { onclick: () => { d.color = k; drawCols(); } }, dot(W.PALETTE[k]), k)), h('button.chip' + (W.PALETTE[d.color] ? '' : '.on'), { onclick: () => ask('Couleur', W.PALETTE[d.color] ? '#' : d.color, v => { if (/^#[0-9a-f]{6}$/i.test(v)) { d.color = v.toLowerCase(); drawCols(); } else toast('Attendu : #rrggbb'); }, { mono: true }) }, !W.PALETTE[d.color] && dot(d.color), 'autre'));
+  const ex = h('input', { value: d.exprs.join(', '), placeholder: 'neutre, triste, sourit', ...RAWKB }); drawCols();
+  const s = sheet(isNew ? 'Nouveau personnage' : d.name, h('label.f', { style: 'margin-top:0' }, 'Nom affiché'), nm, h('label.f', null, 'Couleur'), cols, h('label.f', null, 'Expressions (facultatif)'), ex,
+    h('button.btn', { style: 'margin-top:18px', onclick: () => {
+      d.name = nm.value.trim(); if (!d.name) return toast('Il manque le nom');
+      d.exprs = [...new Set(ex.value.split(',').map(W.slug).filter(x => x && !W.COMMANDS.includes(x)))];
+      if (isNew) { let id = W.slug(d.name) || 'perso'; if (W.COMMANDS.includes(id) || /^\d/.test(id)) id = 'p_' + id; let k = 2, b = id; while (chr(id)) id = b + '_' + k++; c = { id, ...d }; P.chars.push(c); } else Object.assign(c, d);
+      s.close(); commit(); paint(true); if (done) done(c);
+    } }, isNew ? 'Ajouter' : 'Enregistrer'),
+    !isNew && h('button.btn.danger', { onclick: () => { const k = uses(l => l.who === c.id && l.t !== 'tel'); s.close(); sure('Supprimer ' + c.name + ' ?', k ? k + ' lignes l\'utilisent encore : elles seront signalées en erreur.' : 'Aucune ligne ne l\'utilise.', 'Supprimer', () => { P.chars = P.chars.filter(x => x !== c); commit(); paint(true); }); } }, 'Supprimer'));
+  if (isNew) nm.focus();
+}
+function actForm(a, done) {
+  const isNew = !a; let mode = a && a.code && !/^evenement /.test(a.code) ? 'code' : 'ev';
+  const nm = h('input', { value: a ? a.name : '', placeholder: 'S\'assoit au bar', oninput: () => draw() });
+  const cd = h('textarea.mono', { value: a && mode === 'code' ? a.code : '', rows: 2, placeholder: 'montre {perso} triste', ...RAWKB, oninput: () => grow(cd) });
+  const seg = h('div.seg', { style: 'margin:14px 0 10px' }), box = h('div');
+  const auto = () => a && a.code && /^evenement /.test(a.code) ? a.code : 'evenement {perso}.' + (W.slug(nm.value) || 'action');
+  const draw = () => {
+    seg.replaceChildren(...[['ev', 'Événement Godot'], ['code', 'Commande .wall']].map(([k, t]) => h('button' + (mode === k ? '.on' : ''), { onclick: () => { mode = k; draw(); } }, t)));
+    box.replaceChildren(...(mode === 'ev' ? [h('pre', null, auto()), h('p.dim.sm', { style: 'margin-top:8px' }, 'Le script annonce l\'action, la mise en scène reste dans Godot.')] : [cd, h('p.dim.sm', { style: 'margin-top:8px' }, '{perso} est remplacé par le personnage choisi dans le nœud.')]));
+  };
+  const s = sheet(isNew ? 'Nouvelle action' : a.name, h('label.f', { style: 'margin-top:0' }, 'Nom de l\'action'), nm, seg, box,
+    h('button.btn', { style: 'margin-top:12px', onclick: () => {
+      const name = nm.value.trim(); if (!name) return toast('Il manque le nom');
+      const code = mode === 'ev' ? auto() : cd.value.trim(); if (!code) return toast('Il manque la commande');
+      if (isNew) { a = { id: W.uid(), name, code }; P.acts.push(a); } else Object.assign(a, { name, code });
+      s.close(); commit(); paint(true); if (done) done(a);
+    } }, isNew ? 'Ajouter' : 'Enregistrer'),
+    !isNew && h('button.btn.danger', { onclick: () => { const k = uses(l => l.act === a.id); s.close(); sure('Supprimer cette action ?', k ? k + ' lignes l\'utilisent encore : elles seront signalées en erreur.' : 'Aucune ligne ne l\'utilise.', 'Supprimer', () => { P.acts = P.acts.filter(x => x !== a); commit(); paint(true); }); } }, 'Supprimer'));
+  draw(); if (isNew) nm.focus();
+}
+
+/* ---------- Tester ---------- */
+let play = null;
+function* run(id, S) {
+  let cur = id, guard = 0;
+  const env = k => k in S.ax ? S.ax[k] : k === 'lieu' ? S.lieu : S.f[k];
+  const val = (c, dft) => { try { return W.parseExpr(c).ev(env); } catch (e) { return dft; } };
+  const fill = t => plain(t.replace(/\{([^}]+)\}/g, (m, x) => { const v = val(x, m); return v === undefined || v === false ? 'faux' : v === true ? 'vrai' : typeof v === 'number' ? Math.round(v * 100) / 100 : v; }));
+  function* lines(ls) {
+    for (const l of ls) {
+      if (l.t === 'say') { if (l.text.trim()) yield { k: 'say', who: l.who, expr: l.expr, text: fill(l.text) }; }
+      else if (l.t === 'jalon' && l.name) { const v = val(l.val || 'vrai', true), o = S.f[l.name]; S.f[l.name] = l.op === '+=' ? (+o || 0) + +v : l.op === '-=' ? (+o || 0) - +v : v; yield { k: 'fx', text: l.name + ' = ' + (S.f[l.name] === true ? 'vrai' : S.f[l.name] === false ? 'faux' : S.f[l.name]) }; }
+      else if (l.t === 'emo') { for (const a in l.ax) S.ax[a] = Math.max(-1, Math.min(1, Math.round((S.ax[a] + l.ax[a]) * 1000) / 1000)); yield { k: 'fx', text: lineText(l) }; }
+      else if (l.t === 'lieu') { S.lieu = l.place; yield { k: 'fx', text: lineText(l) }; }
+      else if (l.t === 'call') { if (node(l.to)) { const r = yield* run(l.to, S); if (r === 'fin') return 'fin'; } }
+      else if (l.t === 'act') yield { k: 'fx', text: (l.who ? (chr(l.who) || { name: l.who }).name + ' : ' : '') + lineText(l) };
+      else if (l.t === 'raw') yield { k: 'fx', text: l.text };
+      else if (l.t !== 'note') yield { k: 'fx', text: lineText(l) };
+    }
+  }
+  while (true) {
+    const n = node(cur); if (!n) { yield { k: 'fx', text: cur ? nameOf(cur) : 'La suite est à écrire.' }; return 'fin'; }
+    if (++guard > 500) { yield { k: 'fx', text: 'Boucle sans fin entre des nœuds : test arrêté.' }; return 'fin'; }
+    S.f['vu.' + n.label] = true; S.at = n.id;
+    if ((yield* lines(n.lines)) === 'fin') return 'fin';
+    let to;
+    if (n.exit === 'next') to = n.to;
+    else if (n.exit === 'cond') { const b = n.branches.find(x => x.sinon || val(x.cond, false)); if (!b) return 'fin'; if ((yield* lines(b.lines)) === 'fin') return 'fin'; to = b.to; }
+    else {
+      to = undefined;
+      while (to === undefined) {
+        guard = 0;
+        const vis = n.branches.filter(b => !b.cond || !b.cond.trim() || val(b.cond, false));
+        const opts = vis.map(b => ({ text: fill(b.text) || '…', color: n.exit === 'bulles' && W.BUBBLES[b.color] }));
+        if (n.exit === 'bulles' && (n.dur || !vis.length)) opts.push({ text: 'Laisser passer le temps', wait: 1 });
+        if (!opts.length) { yield { k: 'fx', text: 'Aucune option disponible.' }; return 'fin'; }
+        const i = yield { k: 'choice', opts }, b = vis[i];
+        if (!b) { to = n.to; break; }
+        if ((yield* lines(b.lines)) === 'fin') return 'fin';
+        if (n.exit === 'bulles' && !b.to) continue;
+        to = b.to === '@suite' ? n.to : b.to;
+      }
+    }
+    if (to === '@retour') return 'retour';
+    if (to === '@fin') return 'fin';
+    cur = to;
+  }
+}
+function startPlay(id) { play = { id, inputs: [] }; view = 'play'; replay(); }
+function replay() {
+  const S = { f: {}, ax: Object.fromEntries(Object.keys(W.AXES).map(k => [k, 0])), lieu: '', at: play.id };
+  play.S = S; play.log = []; play.it = run(play.id, S); play.wait = null; play.over = false;
+  let k = 0; step();
+  while (k < play.inputs.length && !play.over) { if (play.wait) { const c = play.inputs[k++]; play.log.push({ k: 'pick', text: play.wait[c].text }); play.wait = null; step(c); } else { k++; step(); } }
+  drawPlay();
+}
+/** Avance jusqu'à la prochaine réplique, au prochain choix ou à la fin. */
+function step(input) {
+  let r = play.it.next(input);
+  while (true) {
+    if (r.done) { play.over = true; return; }
+    if (r.value.k === 'choice') { play.wait = r.value.opts; return; }
+    play.log.push(r.value);
+    if (r.value.k === 'say') return;
+    r = play.it.next();
+  }
+}
+function act(i) { play.inputs.push(i); if (play.wait) { play.log.push({ k: 'pick', text: play.wait[i].text }); play.wait = null; step(i); } else step(); drawPlay(); }
+function drawPlay() {
+  if (!play) {
+    const st = P.nodes.filter(n => n.trig && n.trig.debut), v = h('div.page', null, h('h1', null, 'Tester'), h('p.dim', null, 'Joue l\'histoire en texte seul, avec les choix, les jalons et les conditions.'));
+    if (!P.nodes.length) v.append(h('p', null, 'Crée d\'abord un nœud dans le plan.'));
+    else v.append(h('div', null, st.map(n => h('button.btn', { style: 'margin-bottom:8px', onclick: () => startPlay(n.id) }, icon('play'), 'Depuis le début : ' + title(n))), h('button.btn.alt', { onclick: () => pickNode('Commencer à', n => startPlay(n.id)) }, 'Commencer à un nœud précis')));
+    return $('#view').replaceChildren(v);
+  }
+  const bar = h('div.playbar', null,
+    play.wait ? play.wait.map((o, i) => h('button.opt', { onclick: () => act(i) }, o.color && dot(o.color), o.text)) : play.over ? h('p', { style: 'text-align:center;font-weight:700' }, 'Fin') : h('button.btn', { onclick: () => act(0), style: 'margin-bottom:8px' }, 'Continuer'),
+    h('div.row', null, h('button.lnk', { onclick: () => { if (play.inputs.length) { play.inputs.pop(); replay(); } } }, icon('undo'), 'Revenir'), h('div', { style: 'flex:1' }), h('button.lnk', { onclick: () => openEditor(play.S.at) }, icon('pen'), 'Modifier'), h('div', { style: 'flex:1' }), h('button.lnk', { onclick: () => { play = null; paint(true); } }, icon('x'), 'Quitter')));
+  const pg = h('div.page', null, h('div.log', null, play.log.map(e => e.k === 'say' ? h('p.story', null, e.who && h('span.sp', null, dot(colorOf((chr(e.who) || {}).color)), (chr(e.who) || { name: e.who }).name, e.expr && h('span.dim', { style: 'font-weight:500' }, e.expr.replace(/_/g, ' '))), e.text) : e.k === 'pick' ? h('p.pick', null, '› ' + e.text) : h('p.fx', null, e.text))));
+  $('#view').replaceChildren(pg, bar); pg.style.paddingBottom = bar.offsetHeight + 20 + 'px'; pg.scrollTop = 1e7;
+}
+
+/* ---------- Exporter, importer ---------- */
+async function copy(t) { try { await navigator.clipboard.writeText(t); toast('Copié'); } catch (e) { const a = h('textarea', { value: t, style: 'position:fixed;left:-999px' }); document.body.append(a); a.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (x) {} a.remove(); toast(ok ? 'Copié' : 'Copie refusée : sélectionne le texte à la main'); } }
+function code(name, t) { sheet(name, h('pre', null, t), h('button.btn', { style: 'margin-top:12px', onclick: () => copy(t) }, icon('copy'), 'Copier')); }
+function outFiles() { const o = P.files.filter(f => P.nodes.some(n => n.file === f.id) || f.header).map(f => ({ path: f.path, text: W.writeFile(P, f), f })); if (P.chars.length) o.push({ path: P.persoPath, text: W.writeCharacters(P) }); return o; }
+const baseName = p => p.split('/').pop();
+async function share(list, type) {
+  const fs = list.map(o => new File([o.data || o.text], baseName(o.path), { type: type || 'application/octet-stream' }));
+  if (navigator.canShare && navigator.canShare({ files: fs })) { try { await navigator.share({ files: fs }); } catch (e) { if (e.name !== 'AbortError') fs.forEach(save); } return; }
+  fs.forEach(save);
+}
+function save(f) { const u = URL.createObjectURL(f), a = h('a', { href: u, download: f.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 30000); }
+/** Archive .zip sans compression : garde l'arborescence story/… */
+function zip(list) {
+  const T = Array.from({ length: 256 }, (_, i) => { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const enc = new TextEncoder(), parts = [], dir = []; let off = 0;
+  const now = new Date(), dt = [(now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1), ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()];
+  list.forEach(o => {
+    const name = enc.encode(o.path), d = enc.encode(o.text); let c = ~0; for (const b of d) c = T[(c ^ b) & 255] ^ (c >>> 8); c = ~c >>> 0;
+    const hd = (sig, extra) => { const v = new DataView(new ArrayBuffer(sig ? 46 : 30)); let p = 0; const w = (x, s) => { s === 4 ? v.setUint32(p, x, true) : v.setUint16(p, x, true); p += s; }; w(sig ? 0x02014b50 : 0x04034b50, 4); if (sig) w(20, 2); w(20, 2); w(0x800, 2); w(0, 2); w(dt[0], 2); w(dt[1], 2); w(c, 4); w(d.length, 4); w(d.length, 4); w(name.length, 2); w(0, 2); if (sig) { w(0, 2); w(0, 2); w(0, 2); w(0, 4); w(extra, 4); } return new Uint8Array(v.buffer); };
+    parts.push(hd(0), name, d); dir.push(hd(1, off), name); off += 30 + name.length + d.length;
+  });
+  const dl = dir.reduce((a, b) => a + b.length, 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, list.length, true); e.setUint16(10, list.length, true); e.setUint32(12, dl, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...dir, new Uint8Array(e.buffer)]);
+}
+async function readFiles(fs) {
+  const got = await Promise.all([...fs].map(async f => ({ name: f.name.replace(/\.txt$/i, ''), text: await f.text() })));
+  const js = got.find(g => /\.json$/i.test(g.name) || g.text.trim().startsWith('{'));
+  if (js) { let p; try { p = JSON.parse(js.text); } catch (e) {} if (!p || !Array.isArray(p.nodes) || !Array.isArray(p.files) || !p.files.length) return toast('Ce n\'est pas une sauvegarde de Fil'); return P.nodes.length ? sure('Remplacer le projet ?', 'La sauvegarde contient ' + p.nodes.length + ' nœuds. Elle prend la place des ' + P.nodes.length + ' nœuds actuels.', 'Remplacer', () => { setProject(p); view = 'plan'; paint(true); home(); }) : (setProject(p), view = 'plan', paint(true), home()); }
+  importWall(got);
+}
+function importWall(got) {
+  const known = n => [P.persoPath, ...P.files.map(f => f.path)].find(p => baseName(p) === n);
+  got.forEach(g => { if (!/\.wall$/i.test(g.name)) g.name += '.wall'; g.path = known(g.name) || 'story/' + g.name; });
+  const go = () => { try { let f; got.sort((a, b) => /^===/m.test(a.text) - /^===/m.test(b.text)).forEach(g => { const r = W.importFile(P, g.path, g.text); if (r.file) f = r.file; }); if (f) { fileId = f; view = 'plan'; } commit(); paint(true); home(); toast(got.length > 1 ? got.length + ' fichiers importés' : 'Importé'); } catch (e) { toast('Fichier illisible : ' + e.message); P = JSON.parse(last); } };
+  const clash = got.filter(g => P.files.some(f => f.path === g.path && P.nodes.some(n => n.file === f.id)));
+  if (clash.length) sure('Remplacer ' + clash.map(g => baseName(g.path)).join(', ') + ' ?', 'Le contenu importé prend la place de la version dans l\'app.', 'Remplacer', go); else go();
+}
+function pasteForm() {
+  const nm = h('input.mono', { placeholder: 'intro_001.wall', value: fname(file(fileId)) + '.wall', ...RAWKB }), t = h('textarea.mono', { rows: 9, placeholder: '=== intro.001\n…', style: 'overflow:auto', ...RAWKB });
+  const s = sheet('Coller un .wall', h('label.f', { style: 'margin-top:0' }, 'Nom du fichier'), nm, h('label.f', null, 'Contenu'), t, h('button.btn', { style: 'margin-top:14px', onclick: () => { if (!t.value.trim() || !nm.value.trim()) return toast('Il manque le nom ou le contenu'); s.close(); importWall([{ name: nm.value.trim(), text: t.value }]); } }, 'Importer'));
+}
+function exportPage() {
+  const probs = W.check(P), errs = probs.filter(e => e.lvl === 'err'), todo = probs.filter(e => e.lvl !== 'err'), fs = outFiles();
+  const inp = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { readFiles(inp.files); inp.value = ''; } });
+  const prob = e => h('button.warn' + (e.lvl === 'err' ? '.err' : ''), { onclick: () => e.node && openEditor(e.node) }, h('i'), h('span', null, e.msg, e.node && node(e.node) && h('small', null, title(node(e.node)))));
+  return h('div.page', null, h('h1', null, 'Exporter'),
+    inClaude && h('div.tip', { style: 'margin-top:10px' }, 'Aperçu dans Claude : seule la copie marche ici. Le partage de fichiers et le mode hors ligne viennent avec l\'app installée.'),
+    !fs.length && h('p.dim', null, 'Rien à exporter pour l\'instant.'),
+    errs.length ? h('div', null, h('h2', { style: 'color:var(--err)' }, errs.length + (errs.length > 1 ? ' erreurs' : ' erreur') + ' à corriger avant Godot'), errs.map(prob)) : fs.length ? h('p.dim', null, 'Aucune erreur. À ranger dans le dossier du jeu, aux emplacements indiqués.') : null,
+    h('div', { style: 'margin-top:14px' }, fs.map(o => h('div.file', null, h('b', null, o.path), h('div.row', null, h('button.btn.alt', { onclick: () => code(baseName(o.path), o.text) }, 'Voir'), h('button.btn.alt', { onclick: () => copy(o.text) }, 'Copier'), !inClaude && h('button.btn.alt', { onclick: () => share([o]) }, 'Partager'))))),
+    fs.length > 1 && !inClaude && h('button.btn', { onclick: () => share([{ path: 'story.zip', data: zip(fs) }], 'application/zip') }, icon('out'), 'Tout partager (.zip)'),
+    todo.length ? h('details', null, h('summary', null, todo.length + (todo.length > 1 ? ' points' : ' point') + ' à revoir'), todo.map(prob)) : null,
+    h('h2', null, 'Importer'), inp,
+    h('div.row', null, h('button.btn.alt', { onclick: () => inp.click() }, 'Fichiers'), h('button.btn.alt', { onclick: pasteForm }, 'Coller du texte')),
+    h('p.dim.sm', { style: 'margin-top:8px' }, 'Des .wall, personnages.wall compris, ou une sauvegarde .json.'),
+    h('h2', null, 'Sauvegarde'),
+    h('p.dim.sm', null, 'Tout reste sur ce téléphone. Supprimer l\'app efface l\'histoire : garde une copie de temps en temps.'),
+    h('button.btn.alt', { onclick: () => { const t = JSON.stringify(P, null, 1); inClaude ? copy(t) : share([{ path: W.slug(P.name) + '-sauvegarde.json', text: t }], 'application/json'); } }, inClaude ? 'Copier la sauvegarde' : 'Enregistrer une sauvegarde'),
+    h('div', { style: 'margin-top:14px' }, toggle('Garder la position des nœuds dans les .wall', P.keepPos, v => { P.keepPos = v; commit(); })),
+    h('button.btn.danger', { onclick: () => sure('Repartir de zéro ?', 'Tout le projet est effacé de ce téléphone, sans retour possible.', 'Tout effacer', () => { setProject(W.newProject()); view = 'plan'; paint(true); }) }, 'Repartir de zéro'));
+}
+
+/* ---------- Navigation ---------- */
+function paint(full) {
+  const errs = W.check(P).filter(e => e.lvl === 'err').length;
+  $('#tabs').replaceChildren(...[['plan', 'Plan', 'plan'], ['lists', 'Listes', 'list'], ['play', 'Tester', 'play'], ['export', 'Exporter', 'out']].map(([k, t, i]) => h('button', { 'aria-current': view === k ? 'page' : null, onclick: () => { if (view === k && k !== 'plan') return; view = k; paint(true); } }, icon(i), t, k === 'export' && errs ? h('span.badge', null, String(errs)) : null)));
+  if (view === 'plan') { if (full || !stage || !stage.isConnected) buildPlan(); else drawPlan(); }
+  else if (full || view !== 'play') {
+    const pg = $('#view .page'), y = pg ? pg.scrollTop : 0;
+    if (view === 'play') play ? replay() : drawPlay(); else { const n = view === 'lists' ? listsPage() : exportPage(); $('#view').replaceChildren(n); if (!full) n.scrollTop = y; }
+  }
+}
+if (window.visualViewport) { const f = () => document.body.style.setProperty('--kb', Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop) + 'px'); visualViewport.addEventListener('resize', f); visualViewport.addEventListener('scroll', f); }
+
+(async () => {
+  let a = null, b = null;
+  try { a = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+  try { b = JSON.parse(await Promise.race([idbGet(), new Promise(r => setTimeout(r, 1500, null))])); } catch (e) {}
+  P = [a, b].filter(x => x && Array.isArray(x.nodes) && x.files && x.files.length).sort((x, y) => (y.updated || 0) - (x.updated || 0))[0] || W.newProject();
+  last = JSON.stringify({ ...P, updated: 0 }); fileId = P.files[0].id; paint(true); home();
+  window.FIL = { get P() { return P; }, setProject };
+  if (!inClaude && 'serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+})();
+}
