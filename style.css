@@ -121,5 +121,6 @@ pre{margin:0;overflow:auto;background:var(--card2);border-radius:12px;padding:12
 .warn{display:flex;gap:10px;align-items:flex-start;width:100%;padding:11px 0;border-top:1px solid var(--line);font-size:15px}.warn i{width:10px;height:10px;border-radius:50%;margin-top:6px;flex:none;background:var(--todo)}.warn.err i{background:var(--err)}.warn small{display:block;color:var(--dim)}
 .file{border:1.5px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}.file b{overflow-wrap:anywhere}.file .row{margin-top:10px}.file .btn{min-height:44px;padding:8px 10px;font-size:15px}
 .tip{background:var(--todo-bg);color:var(--ink);border-radius:14px;padding:12px 14px;font-size:15px;margin-bottom:14px}
+@media(max-width:400px){.seg button{font-size:13.5px}}
 @media(min-width:900px){#editor{left:auto;width:460px;box-shadow:-10px 0 40px #0004}.sheet{border-radius:20px;margin-bottom:6vh}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

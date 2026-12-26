@@ -125,7 +125,7 @@ function lineText(l) {
     case 'emo': return Object.keys(l.ax || {}).filter(k => l.ax[k]).map(k => W.AXES[k] + ' ' + (l.ax[k] > 0 ? '+' : '') + String(l.ax[k]).replace('.', ',')).join(', ') || 'Émotion';
     case 'wait': return 'Pause ' + String(l.sec || 0).replace('.', ',') + ' s';
     case 'tel': return (l.dir === 'out' ? 'Envoie à ' : 'Reçoit de ') + (l.who || '…') + ' : ' + plain(l.text);
-    case 'lieu': return 'Va à ' + (l.place || '…');
+    case 'lieu': return 'Lieu : ' + (l.place ? placeName(l.place) : '…');
     case 'call': return 'Appelle ' + (l.to ? nameOf(l.to) : '…');
     default: return l.text.split('\n')[0];
   }
@@ -175,7 +175,7 @@ const newAct = ok => actForm(null, a => ok(a.id));
 const pickChar = (cur, ok, none) => pick('Qui ?', [none && { id: '', name: none }, ...P.chars.map(c => ({ id: c.id, name: c.name, color: colorOf(c.color) }))].filter(Boolean), cur, ok, { label: 'Nouveau personnage', fn: newChar });
 const pickAct = (cur, ok) => pick('Quelle action ?', P.acts.map(a => ({ id: a.id, name: a.name })), cur, ok, { label: 'Nouvelle action', fn: newAct });
 const pickExpr = (c, cur, ok) => pick('Expression de ' + c.name, [{ id: '', name: 'Sans changer' }, ...c.exprs.map(x => ({ id: x, name: x.replace(/_/g, ' ') }))], cur, ok, { label: 'Nouvelle expression', fn: r => ask('Nouvelle expression', '', v => { v = W.slug(v); if (!v || W.COMMANDS.includes(v)) return toast('Ce mot est réservé par le format'); if (!c.exprs.includes(v)) c.exprs.push(v); r(v); }, { ph: 'triste', hint: 'Nom de l\'image dans persos/' + c.id + '/.' }) });
-const pickStr = (ttl, key, cur, ok, ph, hint) => pick(ttl, P[key].map(x => ({ id: x, name: x })), cur, ok, { label: 'Ajouter', fn: r => ask(ttl, '', v => { v = W.fold(v).replace(/\s+/g, key === 'places' ? ':' : '_'); if (!P[key].includes(v)) P[key].push(v); r(v); }, { ph, hint, mono: true }) });
+const pickStr = (ttl, key, cur, ok, ph, hint) => pick(ttl, P[key].map(x => ({ id: x, name: x })), cur, ok, { label: 'Ajouter', fn: r => ask(ttl, '', v => { v = W.fold(v).replace(/\s+/g, '_'); if (!P[key].includes(v)) P[key].push(v); r(v); }, { ph, hint, mono: true }) });
 const flagNames = () => { const u = W.flagUse(P); return [...new Set([...Object.keys(u.set), ...Object.keys(u.read)])].sort(); };
 const pickFlag = (cur, ok) => pick('Quel jalon ?', flagNames().map(x => ({ id: x, name: x })), cur, ok, { label: 'Nouveau jalon', fn: r => ask('Nouveau jalon', '', v => { v = W.cleanLabel(v); if (v) r(v); }, { ph: 'intro.a_menti', mono: true, hint: 'Un point sépare le fil et le détail.' }) });
 function pickNode(ttl, ok, except) {
@@ -474,7 +474,7 @@ function insert(lines, i, type) {
   if (type === 'emo') return pick('Quel axe ?', Object.keys(W.AXES).map(k => ({ id: k, name: W.AXES[k] })), '', k => put(W.newLine('emo', { ax: { [k]: .1 } })));
   if (type === 'wait') return put(W.newLine('wait', { sec: 1 }));
   if (type === 'tel') return pickStr('Quel contact ?', 'contacts', '', who => put(W.newLine('tel', { dir: 'in', who, text: '' })), 'contact', 'L\'identifiant du contact dans le jeu.');
-  if (type === 'lieu') return pickStr('Quel lieu ?', 'places', '', place => put(W.newLine('lieu', { place })), 'lieu:piece', 'Le lieu, deux-points, la pièce.');
+  if (type === 'lieu') return pickPlace('', place => put(W.newLine('lieu', { place })));
   if (type === 'call') return pickNode('Appeler', n => put(W.newLine('call', { to: n.id })), openId);
   put(W.newLine(type, { text: '' }));
 }
@@ -521,7 +521,7 @@ function lineEl(n, lines, l, i) {
   } else if (l.t === 'tel') {
     head = [h('button.who.soft', { onclick: () => { l.dir = l.dir === 'out' ? 'in' : 'out'; redraw(); } }, l.dir === 'out' ? 'Envoie à' : 'Reçoit de', icon('loop')), h('button.chip.sm', { onclick: () => pickStr('Quel contact ?', 'contacts', l.who, v => { l.who = v; redraw(l.id); }, 'contact') }, h('span', null, l.who || 'contact'))];
     body = area('.story', l.text, 'Message…', v => { l.text = v; }, { 'data-f': l.id });
-  } else if (l.t === 'lieu') head = [h('span.who.soft', null, 'Va à'), h('button.chip.sm', { onclick: () => pickStr('Quel lieu ?', 'places', l.place, v => { l.place = v; redraw(); }, 'lieu:piece') }, h('span', null, l.place || 'lieu'))];
+  } else if (l.t === 'lieu') head = [h('span.who.soft', null, 'Va à'), h('button.chip.sm', { onclick: () => pickPlace(l.place, v => { l.place = v; redraw(); }) }, h('span', null, l.place ? placeName(l.place) : 'lieu'))];
   else if (l.t === 'call') head = [h('span.who.soft', null, 'Appelle'), h('button.chip.sm', { onclick: () => pickNode('Appeler', m => { l.to = m.id; redraw(); }, n.id) }, h('span', null, nameOf(l.to)))];
   else if (l.t === 'note') { head = [h('span.who.soft', null, 'Note')]; body = area('.note', l.text, 'Pour toi, invisible en jeu', v => { l.text = v; }, { 'data-f': l.id }); }
   else { head = [h('span.who.soft', null, 'Ligne .wall')]; body = area('.mono', l.text, 'mur bruit "toc"', v => { l.text = v; }, { 'data-f': l.id, ...RAWKB }); }
@@ -588,7 +588,7 @@ function trigEl(n) {
     toggle('Se lance au début de la partie', t.debut, v => { T().debut = v; redraw(); }),
     toggle('Une seule fois par partie', t.once, v => { T().once = v; commit(); }),
     h('label.f', null, 'Quand le joueur entre dans'),
-    h('div.chips', null, pl.map(x => h('button.chip', { onclick: () => { T().lieu = pl.filter(y => y !== x).join(' '); redraw(); } }, h('span', null, x), ' ✕')), h('button.chip.add', { onclick: () => pickStr('Quel lieu ?', 'places', '', v => { if (!pl.includes(v)) T().lieu = [...pl, v].join(' '); redraw(); }, 'lieu:piece', 'Le lieu, deux-points, la pièce.') }, icon('plus'), 'Lieu')),
+    h('div.chips', null, pl.map(x => h('button.chip', { onclick: () => { T().lieu = pl.filter(y => y !== x).join(' '); redraw(); } }, h('span', null, placeName(x)), ' ✕')), h('button.chip.add', { onclick: () => pickPlace('', v => { if (!pl.includes(v)) T().lieu = [...pl, v].join(' '); redraw(); }) }, icon('plus'), 'Lieu')),
     h('label.f', null, 'Seulement si'), condEl(t.si || '', v => { T().si = v; }),
     h('label.f', null, 'Priorité'), h('input', { value: t.prio || '', placeholder: '0', inputmode: 'numeric', style: 'width:110px', oninput: e => { T().prio = parseInt(e.target.value, 10) || 0; commit(true); } }),
     h('label.f', null, 'Nom technique'), h('input.mono', { id: 'lab', value: n.label, ...RAWKB, onchange: e => { const v = W.cleanLabel(e.target.value); if (v && v !== n.label) { n.auto = false; W.renameLabel(P, n, v); commit(); } e.target.value = n.label; } }),
@@ -602,12 +602,37 @@ function uses(fn) { let k = 0; P.nodes.forEach(n => W.eachLines(n, ls => ls.forE
 function listsPage() {
   const u = listTab === 'flags' && W.flagUse(P);
   return h('div.page', null, h('h1', { style: 'margin-bottom:14px' }, 'Listes'),
-    h('div.seg', null, [['chars', 'Personnages'], ['acts', 'Actions'], ['flags', 'Jalons']].map(([k, t]) => h('button' + (listTab === k ? '.on' : ''), { onclick: () => { listTab = k; paint(true); } }, t))),
+    h('div.seg', null, [['chars', 'Personnages'], ['acts', 'Actions'], ['places', 'Lieux'], ['flags', 'Jalons']].map(([k, t]) => h('button' + (listTab === k ? '.on' : ''), { onclick: () => { listTab = k; paint(true); } }, t))),
     h('div', null,
       listTab === 'chars' && [P.chars.map(c => h('button.it', { onclick: () => charForm(c) }, dot(colorOf(c.color)), h('span', null, c.name, h('small', null, c.id + (c.exprs.length ? ' · ' + c.exprs.join(', ') : ''))), h('span.dim.sm', { style: 'flex:none' }, String(uses(l => l.who === c.id && l.t !== 'tel'))))), h('button.btn', { style: 'margin-top:14px', onclick: () => charForm(null) }, icon('plus'), 'Nouveau personnage')],
       listTab === 'acts' && [P.acts.map(a => h('button.it', { onclick: () => actForm(a) }, h('span', null, a.name, h('small.mono', { style: 'font-size:13px' }, a.code || 'evenement {perso}.' + W.slug(a.name))), h('span.dim.sm', { style: 'flex:none' }, String(uses(l => l.act === a.id))))), h('button.btn', { style: 'margin-top:14px', onclick: () => actForm(null) }, icon('plus'), 'Nouvelle action')],
+      listTab === 'places' && [[...P.places].sort().map(x => { const u = W.placeUse(P, x).length; return h('button.it', { onclick: () => placeForm(x) }, h('span', null, placeName(x), h('small', null, x)), h('span.dim.sm', { style: 'flex:none' }, String(u))); }),
+        !P.places.length && h('p.dim', null, 'Un lieu, et si besoin une pièce. Il sert à déclencher une scène quand le joueur y entre, ou à l\'y emmener.'),
+        h('button.btn', { style: 'margin-top:14px', onclick: () => placeForm(null) }, icon('plus'), 'Nouveau lieu'),
+        h('p.dim.sm', { style: 'margin-top:12px' }, 'Chaque lieu doit exister sous le même identifiant dans le jeu, sinon Godot signalera une erreur.')],
       listTab === 'flags' && [flagNames().map(f => h('button.it', { onclick: () => menu(f, [...new Set([...(u.set[f] || []), ...(u.read[f] || [])])].map(id => ({ label: title(node(id)), sub: [u.set[f]?.has(id) && 'posé', u.read[f]?.has(id) && 'testé'].filter(Boolean).join(' et '), icon: 'go', fn: () => openEditor(id) }))) }, h('span', null, f, h('small', null, 'posé ' + (u.set[f]?.size || 0) + ' fois, testé ' + (u.read[f]?.size || 0) + ' fois')))), !flagNames().length && h('p.dim', null, 'Un jalon retient un fait (« a menti ») pour s\'en servir dans une condition. Ajoute-en un dans un nœud avec « Autre… ».')]));
 }
+const pretty = x => x.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+const placeName = x => x.split(':').map(pretty).join(' · ');
+function placeForm(old, done) {
+  const [a, b] = (old || '').split(':'), u = old ? W.placeUse(P, old) : [];
+  const loc = h('input', { value: a || '', placeholder: 'Bar', ...RAWKB, oninput: () => show() }), room = h('input', { value: b || '', placeholder: 'Cabine', ...RAWKB, oninput: () => show() });
+  const id = () => [W.slug(loc.value), W.slug(room.value)].filter(Boolean).join(':'), out = h('pre', { style: 'margin-top:14px' }), show = () => { out.textContent = id() || '…'; }; show();
+  const locs = [...new Set(P.places.map(x => x.split(':')[0]))];
+  const s = sheet(old ? placeName(old) : 'Nouveau lieu', h('label.f', { style: 'margin-top:0' }, 'Lieu'), loc,
+    !old && locs.length > 0 && h('div.chips', { style: 'margin-top:8px' }, locs.map(x => h('button.chip.sm', { onclick: () => { loc.value = x; show(); } }, pretty(x)))),
+    h('label.f', null, 'Pièce (facultatif)'), room, out, h('p.dim.sm', { style: 'margin-top:8px' }, 'L\'identifiant utilisé dans le jeu.'),
+    h('button.btn', { style: 'margin-top:8px', onclick: () => {
+      const v = id(); if (!W.slug(loc.value)) return toast('Il manque le lieu');
+      if (v !== old && P.places.includes(v)) return toast('Ce lieu existe déjà');
+      if (!old) P.places.push(v); else if (v !== old) W.renamePlace(P, old, v);
+      s.close(); commit(); paint(true); if (done) done(v);
+    } }, old ? 'Enregistrer' : 'Ajouter'),
+    u.length > 0 && h('div', null, h('label.f', null, 'Utilisé dans'), u.map(n => h('button.it', { onclick: () => { s.close(); openEditor(n.id); } }, h('span', null, title(n)), icon('go')))),
+    old && h('button.btn.danger', { onclick: () => { s.close(); sure('Retirer ' + placeName(old) + ' ?', u.length ? 'Il est encore utilisé dans ' + u.length + (u.length > 1 ? ' nœuds' : ' nœud') + '. Ces nœuds seront signalés.' : 'Aucun nœud ne l\'utilise.', 'Retirer', () => { P.places = P.places.filter(x => x !== old); commit(); paint(true); }); } }, 'Retirer de la liste'));
+  if (!old) loc.focus();
+}
+const pickPlace = (cur, ok) => pick('Quel lieu ?', [...P.places].sort().map(x => ({ id: x, name: placeName(x) })), cur, ok, { label: 'Nouveau lieu', fn: f => placeForm(null, f) });
 function charForm(c, done) {
   const isNew = !c, d = c ? { ...c, exprs: [...c.exprs] } : { name: '', color: Object.keys(W.PALETTE)[P.chars.length % 5], exprs: [] };
   const nm = h('input', { value: d.name, placeholder: 'Prénom', autocapitalize: 'words' });

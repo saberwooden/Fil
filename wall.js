@@ -640,6 +640,24 @@ function flagUse(p) {
   });
   return { set, read };
 }
+/** Nœuds qui utilisent un lieu : déclencheur, changement de lieu, ou condition. */
+function placeUse(p, x) {
+  const q = '"' + x + '"';
+  return p.nodes.filter(n => {
+    if (n.trig && ((n.trig.lieu || '').split(/\s+/).includes(x) || (n.trig.si || '').includes(q))) return true;
+    if (n.exit !== 'next' && n.branches.some(b => (b.cond || '').includes(q))) return true;
+    let f = false; eachLines(n, ls => ls.forEach(l => { if (l.t === 'lieu' && l.place === x) f = true; })); return f;
+  });
+}
+function renamePlace(p, old, x) {
+  const c = s => s ? s.split('"' + old + '"').join('"' + x + '"') : s;
+  p.places = p.places.map(y => y === old ? x : y);
+  p.nodes.forEach(n => {
+    if (n.trig) { n.trig.lieu = (n.trig.lieu || '').split(/\s+/).map(y => y === old ? x : y).join(' '); n.trig.si = c(n.trig.si); }
+    n.branches.forEach(b => { b.cond = c(b.cond); });
+    eachLines(n, ls => ls.forEach(l => { if (l.t === 'lieu' && l.place === old) l.place = x; if (l.t === 'raw') l.text = c(l.text); }));
+  });
+}
 function check(p) {
   const out = [], E = (n, msg) => out.push({ lvl: 'err', node: n && n.id, msg }), W = (n, msg) => out.push({ lvl: 'warn', node: n && n.id, msg });
   const seen = {}, reach = new Set(), labels = new Set(p.nodes.map(n => n.label));
@@ -647,6 +665,9 @@ function check(p) {
     if (seen[n.label]) E(n, 'Le nom technique « ' + n.label + ' » est utilisé deux fois.'); seen[n.label] = 1;
     const cond = (c, what) => { try { parseExpr(c).names.forEach(x => { if (x.startsWith('vu.') && !labels.has(x.slice(3))) W(n, what + ' : aucun nœud ne s\'appelle « ' + x.slice(3) + ' ».'); }); } catch (e) { E(n, what + ' : ' + e.message + '.'); } };
     if (n.trig && okCond(n.trig.si)) cond(n.trig.si, 'Condition de déclenchement');
+    const pls = n.trig ? (n.trig.lieu || '').split(/\s+/).filter(Boolean) : [];
+    eachLines(n, ls => ls.forEach(l => { if (l.t === 'lieu' && l.place) pls.push(l.place); }));
+    [...new Set(pls)].forEach(x => { if (!p.places.includes(x)) W(n, 'Le lieu « ' + x + ' » n\'est plus dans la liste.'); });
     if (n.exit === 'choix' && !n.branches.length) E(n, 'Choix sans aucune option.');
     if (n.exit === 'bulles' && !n.branches.length) E(n, 'Moment de bulles sans aucune bulle.');
     if (n.exit === 'bulles' && n.branches.length && !n.dur && !n.branches.some(b => b.to)) W(n, 'Ces bulles ne finissent jamais : donne une durée, ou une sortie à une bulle.');
@@ -677,6 +698,6 @@ function check(p) {
   return out;
 }
 
-root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, addPlace };
+root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, addPlace, placeUse, renamePlace };
 if (typeof module !== 'undefined') module.exports = root.Wall;
 })(typeof window !== 'undefined' ? window : globalThis);
