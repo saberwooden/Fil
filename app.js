@@ -2,7 +2,7 @@
 {
 'use strict';
 const W = window.Wall, G = W.G, NS = 'http://www.w3.org/2000/svg';
-const { h, dot, plain, colorOf, node, chr, lineText, title, nameOf, pretty, placeWord, placeName, begin, choose, story } = window.Lecteur(() => P);
+const { h, dot, plain, colorOf, node, chr, lineText, title, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, story } = window.Lecteur(() => P);
 const $ = (s, r = document) => r.querySelector(s);
 const inClaude = !!window.claude || /claudeusercontent|claude\.ai/.test(location.hostname);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -48,7 +48,7 @@ async function newest(k, ok) {
   return [a, b].filter(x => x && ok(x)).sort((x, y) => (y.updated || 0) - (x.updated || 0))[0] || null;
 }
 const isProject = x => Array.isArray(x.nodes) && Array.isArray(x.files) && x.files.length > 0;
-function adopt(p) { P = p; last = JSON.stringify({ ...P, updated: 0 }); undo = []; redo = []; fileId = P.files[0].id; openId = null; play = null; follow = null; $('#editor').hidden = true; }
+function adopt(p) { P = p; W.tintPlaces(P); last = JSON.stringify({ ...P, updated: 0 }); undo = []; redo = []; fileId = P.files[0].id; openId = null; play = null; follow = null; $('#editor').hidden = true; }
 async function switchTo(id) {
   if (softT) commit();
   const p = await newest(pkey(id), isProject); if (!p) { toast('Projet introuvable'); return false; }
@@ -80,6 +80,7 @@ function projects() {
 /** À appeler après chaque changement. `soft` : frappe au clavier, regroupée. */
 let softT = 0;
 function commit(soft) {
+  W.tintPlaces(P);
   if (soft) { clearTimeout(softT); softT = setTimeout(() => { softT = 0; commit(); }, 450); return; }
   clearTimeout(softT); softT = 0;
   const probe = JSON.stringify({ ...P, updated: 0 });
@@ -240,7 +241,7 @@ function cardEl(n, bad) {
   const ls = W.shownLines(n), start = n.trig && (n.trig.debut || n.trig.lieu || n.trig.si);
   return h('div.card' + (start ? '.start' : ''), { 'data-id': n.id, style: `left:${n.x}px;top:${n.y}px` },
     h('div.hd', null, start && (() => { const i = icon('play'); i.classList.add('play'); return i; })(), h('span', null, title(n)), bad && h('i.bad'), n.exit !== 'next' && icon({ choix: 'fork', cond: 'cond', bulles: 'bub' }[n.exit])),
-    ls.length ? h('div.pv', null, ls.slice(0, G.MAXL).map(l => h('div', null, l.who && l.t !== 'tel' ? [dot(colorOf((chr(l.who) || {}).color)), h('b', null, (chr(l.who) || { name: l.who }).name), ' '] : null, l.t === 'say' ? lineText(l) : h('i', null, lineText(l)))), ls.length > G.MAXL && h('div', null, h('i', null, '+ ' + (ls.length - G.MAXL) + (ls.length - G.MAXL > 1 ? ' lignes' : ' ligne')))) : null,
+    ls.length ? h('div.pv', null, ls.slice(0, G.MAXL).map(l => h('div', null, l.who && l.t !== 'tel' ? [dot(colorOf((chr(l.who) || {}).color)), nameEl(l.who), ' : '] : null, l.t === 'say' ? inked(lineText(l), l.tags) : h('i', null, lineText(l)))), ls.length > G.MAXL && h('div', null, h('i', null, '+ ' + (ls.length - G.MAXL) + (ls.length - G.MAXL > 1 ? ' lignes' : ' ligne')))) : null,
     W.ports(n).map(q => {
       const b = q.b, m = b && b.lines.filter(l => l.t !== 'note').length, to = q.to;
       let stub = null;
@@ -475,8 +476,17 @@ function linesEl(n, lines, main) {
   return h('div', null, lines.map((l, i) => [i || !main ? (i ? h('button.gap', { onclick: () => anyLine(lines, i), 'aria-label': 'Insérer une ligne ici' }, icon('plus')) : null) : h('button.gap', { onclick: () => anyLine(lines, 0), 'aria-label': 'Insérer une ligne ici' }, icon('plus')), lineEl(n, lines, l, i)]),
     h('div.adds', null, TYPES.slice(0, 3).map(t => h('button.chip.add' + (main ? '' : '.sm'), { onclick: () => insert(lines, lines.length, t[0]) }, icon('plus'), t[1])), h('button.chip.add' + (main ? '' : '.sm'), { onclick: () => others(lines, lines.length) }, 'Autre…')));
 }
-const refName = t => t[0] === 'l' ? placeName(t.slice(2)) : (chr(t.slice(2)) || {}).name, refDot = t => t[0] === 'l' ? icon('pin') : dot(colorOf((chr(t.slice(2)) || {}).color));
+const refName = t => t[0] === 'l' ? placeName(t.slice(2)) : (chr(t.slice(2)) || {}).name, refDot = t => t[0] === 'l' ? (() => { const i = icon('pin'); i.style.color = refTint(t); return i; })() : dot(colorOf((chr(t.slice(2)) || {}).color));
 const refOk = t => t[0] === 'l' ? P.places.includes(t.slice(2)) : !!chr(t.slice(2));
+/** Marge interne que certains navigateurs (iOS) ajoutent dans un champ : mesurée, pas supposée. */
+let slack = null;
+function innerSlack() {
+  if (slack !== null) return slack;
+  const t = h('textarea.story', { rows: 1, value: 'mmmmmmmm', style: 'position:absolute;left:-999px;top:0;padding:0;border:0;overflow:hidden;height:0;width:0' }), m = h('span.story', { style: 'position:absolute;left:-999px;white-space:pre' }, 'mmmmmmmm');
+  document.body.append(t, m); const w = Math.ceil(m.getBoundingClientRect().width); t.style.width = w + 40 + 'px'; const one = t.scrollHeight;
+  let k = 0; while (k < 16) { t.style.width = w + k + 'px'; if (t.scrollHeight <= one * 1.4) break; k++; }
+  t.remove(); m.remove(); return slack = k >= 16 ? 0 : Math.max(0, k - 1) / 2;
+}
 let openRow = null;
 /** Champ de texte où l'on pioche personnages et lieux dans les listes. */
 function linkArea(n, l, ph, at) {
@@ -484,9 +494,14 @@ function linkArea(n, l, ph, at) {
   const t = area('.story', l.text, ph, () => {
     if (glue > 0 && t.selectionStart === glue + 1 && /^ [.,…)]$/.test(t.value.slice(glue - 1, glue + 1))) { t.value = t.value.slice(0, glue - 1) + t.value.slice(glue); t.setSelectionRange(glue, glue); }
     glue = -1; l.text = t.value; draw(); fillRow();
-  }, at), tags = h('div.tags'), row = h('div.help', { hidden: true });
+  }, at), tags = h('div.tags'), row = h('div.help', { hidden: true }), ink = h('div.ink.story', { 'aria-hidden': 'true' }), box = h('div.inked', null, ink, t);
+  const paintInk = () => {
+    const segs = W.segments(P, t.value, l.tags), on = segs.some(s => s.ref); box.classList.toggle('on', on);
+    if (on) { const p = 12 + innerSlack() + 'px'; ink.style.paddingLeft = ink.style.paddingRight = p; ink.replaceChildren(...inked(t.value, l.tags), '\u200b'); } else ink.replaceChildren();
+  };
   const tag = (x, on) => { const s = new Set(l.tags || []); on ? s.add(x) : s.delete(x); if (s.size) l.tags = [...s]; else delete l.tags; };
   const draw = () => {
+    paintInk();
     const rs = W.lineRefs(P, l).filter(refOk); tags.hidden = !rs.length;
     tags.replaceChildren(...rs.map(x => { const ex = (l.tags || []).includes(x); return h('button.tag', { 'aria-label': (ex ? 'Retirer le lien vers ' : 'Suivre ') + refName(x), onclick: () => { if (ex) { tag(x, false); commit(); draw(); } else followFrom(x); } }, refDot(x), refName(x), ex && h('span.dim', null, '✕')); }));
   };
@@ -530,7 +545,7 @@ function linkArea(n, l, ph, at) {
     s.addEventListener('click', e => { if (e.target === s) done(); });
   };
   t.addEventListener('focus', () => { if (openRow && openRow !== row) openRow.hidden = true; openRow = row; if (row.hidden) { fillRow(); row.hidden = false; } });
-  draw(); return h('div', null, t, row, tags);
+  draw(); return h('div', null, box, row, tags);
 }
 function lineEl(n, lines, l, i) {
   const del = () => { const k = lines.indexOf(l); lines.splice(k, 1); redraw(lines[k - 1] && lines[k - 1].id); };
@@ -547,7 +562,7 @@ function lineEl(n, lines, l, i) {
     if (e.key === 'Backspace' && !e.target.value) { e.preventDefault(); del(); }
   };
   const cmt = l.c != null && l.t !== 'note' && h('input.cmt', { value: l.c, 'data-f': 'c' + l.id, 'aria-label': 'Note', oninput: e => { l.c = e.target.value; commit(true); }, onchange: e => { if (!e.target.value.trim()) { delete l.c; redraw(); } } });
-  const who = (none) => { const c = l.who && chr(l.who); return h('button.who' + (l.who ? '' : '.soft'), { onclick: () => pickChar(l.who, v => { if (v !== l.who) l.expr = ''; l.who = v; redraw(l.id); }, none) }, l.who ? [dot(colorOf((c || {}).color)), (c || { name: l.who }).name] : none || 'Choisir qui'); };
+  const who = (none) => { const c = l.who && chr(l.who); return h('button.who' + (l.who ? '' : '.soft'), { onclick: () => pickChar(l.who, v => { if (v !== l.who) l.expr = ''; l.who = v; redraw(l.id); }, none) }, l.who ? [dot(colorOf((c || {}).color)), nameEl(l.who)] : none || 'Choisir qui'); };
   let head, body;
   if (l.t === 'say') {
     const c = chr(l.who);
@@ -654,7 +669,7 @@ function listsPage() {
     h('div', null,
       listTab === 'chars' && [P.chars.length > 0 && h('p.dim.sm', null, 'À droite : le nombre de nœuds où le personnage parle, agit ou est nommé.'), P.chars.map(c => h('button.it', { onclick: () => charForm(c) }, dot(colorOf(c.color)), h('span', null, c.name, h('small', null, c.id + (c.exprs.length ? ' · ' + c.exprs.join(', ') : ''))), h('span.dim.sm', { style: 'flex:none' }, String(W.refNodes(P, 'c:' + c.id).length)))), h('button.btn', { style: 'margin-top:14px', onclick: () => charForm(null) }, icon('plus'), 'Nouveau personnage')],
       listTab === 'acts' && [P.acts.map(a => h('button.it', { onclick: () => actForm(a) }, h('span', null, a.name, h('small.mono', { style: 'font-size:13px' }, a.code || 'evenement {perso}.' + W.slug(a.name))), h('span.dim.sm', { style: 'flex:none' }, String(uses(l => l.act === a.id))))), h('button.btn', { style: 'margin-top:14px', onclick: () => actForm(null) }, icon('plus'), 'Nouvelle action')],
-      listTab === 'places' && [[...P.places].sort().map(x => { const u = W.placeUse(P, x).length; return h('button.it', { onclick: () => placeForm(x) }, h('span', null, placeName(x), h('small', null, x)), h('span.dim.sm', { style: 'flex:none' }, String(u))); }),
+      listTab === 'places' && [[...P.places].sort().map(x => { const u = W.placeUse(P, x).length; return h('button.it', { onclick: () => placeForm(x) }, refDot('l:' + x), h('span', null, placeName(x), h('small', null, x)), h('span.dim.sm', { style: 'flex:none' }, String(u))); }),
         !P.places.length && h('p.dim', null, 'Un lieu, et si besoin une pièce. Il sert à déclencher une scène quand le joueur y entre, ou à l\'y emmener.'),
         h('button.btn', { style: 'margin-top:14px', onclick: () => placeForm(null) }, icon('plus'), 'Nouveau lieu'),
         h('p.dim.sm', { style: 'margin-top:12px' }, 'Chaque lieu doit exister sous le même identifiant dans le jeu, sinon Godot signalera une erreur.')],
@@ -663,18 +678,22 @@ function listsPage() {
 function placeForm(old, done, preset) {
   const [a, b] = (old || preset || '').split(':'), u = old ? W.placeUse(P, old) : [];
   const loc = h('input', { value: a || '', placeholder: 'Bar', ...RAWKB, oninput: () => show() }), room = h('input', { value: b || '', placeholder: 'Cabine', ...RAWKB, oninput: () => show() });
+  let color = old && (P.placeColors || {})[old] || '';
+  const cols = h('div.chips'), drawCols = () => cols.replaceChildren(...W.PLACE_COLORS.map(k => h('button.sw' + (color === k ? '.on' : ''), { style: '--c:' + k, 'aria-label': 'Couleur ' + k, onclick: () => { color = k; drawCols(); } })), h('button.chip.sm' + (color && !W.PLACE_COLORS.includes(color) ? '.on' : ''), { onclick: () => ask('Couleur', color || '#', v => { if (/^#[0-9a-f]{6}$/i.test(v)) { color = v.toLowerCase(); drawCols(); } else toast('Attendu : #rrggbb'); }, { mono: true }) }, color && !W.PLACE_COLORS.includes(color) && dot(color), 'autre'));
+  drawCols();
   let own = !!(old && (P.placeNames || {})[old]);
   const word = h('input', { value: old ? placeWord(old) : '', placeholder: 'arrière-salle', ...RAWKB, oninput: () => { own = !!word.value.trim(); } });
   const id = () => [W.slug(loc.value), W.slug(room.value)].filter(Boolean).join(':'), out = h('pre', { style: 'margin-top:14px' }), show = () => { out.textContent = id() || '…'; if (!own) word.value = (room.value || loc.value).trim().replace(/_/g, ' ').replace(/^./, c => c.toLowerCase()); }; show();
   const locs = [...new Set(P.places.map(x => x.split(':')[0]))];
   const s = sheet(old ? placeName(old) : 'Nouveau lieu', h('label.f', { style: 'margin-top:0' }, 'Lieu'), loc,
     !old && locs.length > 0 && h('div.chips', { style: 'margin-top:8px' }, locs.map(x => h('button.chip.sm', { onclick: () => { loc.value = x; show(); } }, pretty(x)))),
-    h('label.f', null, 'Pièce (facultatif)'), room, h('label.f', null, 'Dans une phrase'), word, out, h('p.dim.sm', { style: 'margin-top:8px' }, 'L\'identifiant utilisé dans le jeu.'),
+    h('label.f', null, 'Pièce (facultatif)'), room, h('label.f', null, 'Dans une phrase'), word, h('label.f', null, 'Couleur'), cols, out, h('p.dim.sm', { style: 'margin-top:8px' }, 'L\'identifiant utilisé dans le jeu.'),
     h('button.btn', { style: 'margin-top:8px', onclick: () => {
       const v = id(); if (!W.slug(loc.value)) return toast('Il manque le lieu');
       if (v !== old && P.places.includes(v)) return toast('Ce lieu existe déjà');
       if (!old) P.places.push(v); else if (v !== old) W.renamePlace(P, old, v);
       const nm = word.value.trim(); P.placeNames = P.placeNames || {}; if (nm && nm !== v.split(':').pop().replace(/_/g, ' ')) P.placeNames[v] = nm; else delete P.placeNames[v];
+      if (color) (P.placeColors = P.placeColors || {})[v] = color;
       s.close(); commit(); paint(true); if (done) done(v);
     } }, old ? 'Enregistrer' : 'Ajouter'),
     old && h('button.btn.alt', { style: 'margin-top:8px', onclick: () => { s.close(); followFrom('l:' + old); } }, icon('plan'), 'Suivre sur le plan'),
@@ -754,7 +773,7 @@ function drawPlay(stay) {
   const back = () => { play.inputs.pop(); replay(); }, again = () => { play.inputs = []; replay(); };
   const w = play.wait, todo = play.S.todo;
   const end = w ? h('div.choices', null, w.bub && h('div.dim.sm', { style: 'padding-bottom:8px' }, 'Pensées'),
-      w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : ''), { onclick: () => { play.inputs.push(i); choose(play, i); drawPlay(); } }, o.color && dot(o.color), h('span', null, o.text))))
+      w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : ''), { onclick: () => { play.inputs.push(i); choose(play, i); drawPlay(); } }, o.color && dot(o.color), h('span', null, inked(o.text)))))
     : h('div.choices.stack', null, h('p.endw', null, todo ? 'La suite est à écrire' : 'Fin'),
       todo && h('button.btn', { onclick: () => openEditor(play.S.at) }, icon('pen'), 'Écrire la suite'),
       play.inputs.length > 0 && h('button.btn' + (todo ? '.alt' : ''), { onclick: back }, 'Changer le dernier choix'),

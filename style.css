@@ -1,6 +1,12 @@
 :root{color-scheme:light;--wall:#cfd5db;--brick:#c1c8d0;--card:#fff;--card2:#f1f3f6;--ink:#151b22;--dim:#5a6673;--line:#d8dde3;--accent:#0a716d;--on:#fff;--todo:#a65a00;--todo-bg:#ffedd0;--err:#c0272d;--wire:#5a6673;--shade:0 1px 2px #0f172a22,0 6px 18px #0f172a1c}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--wall:#11161c;--brick:#1a212a;--card:#212b35;--card2:#2a3541;--ink:#e9ecf0;--dim:#9aa7b4;--line:#35424f;--accent:#3fd0c9;--on:#06211f;--todo:#f0bd66;--todo-bg:#3d3018;--err:#ff8486;--wire:#7d8b99;--shade:0 1px 2px #0006,0 8px 20px #0005}}
 :root[data-theme=dark]{color-scheme:dark;--wall:#11161c;--brick:#1a212a;--card:#212b35;--card2:#2a3541;--ink:#e9ecf0;--dim:#9aa7b4;--line:#35424f;--accent:#3fd0c9;--on:#06211f;--todo:#f0bd66;--todo-bg:#3d3018;--err:#ff8486;--wire:#7d8b99;--shade:0 1px 2px #0006,0 8px 20px #0005}
+/* Noms et lieux : la couleur est assombrie ou éclaircie selon le thème pour rester lisible. */
+:root{--amt:64%;--mix:#000}@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--amt:84%;--mix:#fff}}:root[data-theme=dark]{--amt:84%;--mix:#fff}
+.nm,.pl{color:var(--c);color:color-mix(in oklab,var(--c) var(--amt),var(--mix))}.nm{font-weight:700}.pl{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}
+.inked{position:relative}.ink{position:absolute;inset:0;padding:9px 12px;border:1px solid transparent;white-space:pre-wrap;overflow-wrap:break-word;pointer-events:none;display:none;z-index:1}.inked.on .ink{display:block}.inked.on textarea{-webkit-text-fill-color:transparent;caret-color:var(--ink)}
+.ink .nm{font-weight:inherit;-webkit-text-stroke:.55px currentColor}
+.sw{width:38px;height:38px;border-radius:50%;background:var(--c);border:3px solid var(--card)}.sw.on{box-shadow:0 0 0 2.5px var(--ink)}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
 body{background:var(--wall);color:var(--ink);font:16px/1.4 "Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif;-webkit-text-size-adjust:100%;display:flex;flex-direction:column;--kb:0px}

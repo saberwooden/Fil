@@ -22,24 +22,29 @@ const dot = c => h('i.dot', { style: 'background:' + c });
 const plain = s => String(s).replace(/\[\/?[a-z][^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
 const colorOf = c => W.PALETTE[c] || (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '#8c98a4');
 const pretty = x => x.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+root.Lecteur = getP => {
+const P = new Proxy({}, { get: (_, k) => getP()[k] });
+const node = id => P.nodes.find(n => n.id === id);
+const chr = id => P.chars.find(c => c.id === id);
+/** Nom d'un lieu : « Bar · Arrière-salle » dans les listes, « arrière-salle » dans une phrase. */
+const placeWord = x => W.placeWord(P, x);
+const placeName = x => [...x.split(':').slice(0, -1).map(pretty), placeWord(x).replace(/^./, c => c.toUpperCase())].join(' · ');
+const refColor = t => t[0] === 'l' ? ((P.placeColors || {})[t.slice(2)] || '#8c98a4') : colorOf((chr(t.slice(2)) || {}).color);
+const refTint = t => { const c = refColor(t); return /^#[0-9a-f]{3,8}$/i.test(c) ? c : '#8c98a4'; };
+/** Texte en morceaux : noms en gras, lieux soulignés, chacun dans sa couleur. */
+const inked = (text, tags) => W.segments(P, text, tags).map(s => s.ref ? h('span.' + (s.ref[0] === 'l' ? 'pl' : 'nm'), { style: '--c:' + refTint(s.ref) }, s.text) : document.createTextNode(s.text));
+const nameEl = id => h('span.nm', { style: '--c:' + refTint('c:' + id) }, (chr(id) || { name: id }).name);
 /** [i] et [b] du jeu s'affichent comme tels ; les autres balises sont retirées. */
-function rich(t) {
+function rich(t, tags) {
   const root = h('span'); let at = root;
   t.replace(/\[(\/?)([a-z]+)[^\]]*\]|([^[]+|\[)/gi, (m, end, tag, txt) => {
-    if (txt) at.append(txt);
+    if (txt) at.append(...inked(txt, tags));
     else if (/^[ib]$/i.test(tag)) { if (!end) { const e = h(tag.toLowerCase() === 'i' ? 'em' : 'strong'); at.append(e); at = e; } else if (at !== root) at = at.parentNode; }
     return '';
   });
   return root;
 }
 
-root.Lecteur = getP => {
-const P = new Proxy({}, { get: (_, k) => getP()[k] });
-const node = id => P.nodes.find(n => n.id === id);
-const chr = id => P.chars.find(c => c.id === id);
-/** Nom d'un lieu : « Bar · Arrière-salle » dans les listes, « arrière-salle » dans une phrase. */
-const placeWord = x => (P.placeNames || {})[x] || x.split(':').pop().replace(/_/g, ' ');
-const placeName = x => [...x.split(':').slice(0, -1).map(pretty), placeWord(x).replace(/^./, c => c.toUpperCase())].join(' · ');
 function lineText(l) {
   switch (l.t) {
     case 'say': return plain(l.text) || '…';
@@ -75,13 +80,13 @@ function* run(id, S) {
   const fill = t => (t.replace(/\{([^}]+)\}/g, (m, x) => { const v = val(x, m); return v === undefined || v === false ? 'faux' : v === true ? 'vrai' : typeof v === 'number' ? Math.round(v * 100) / 100 : v; }));
   function* lines(ls) {
     for (const l of ls) {
-      if (l.t === 'say') { if (l.text.trim()) yield { k: 'say', who: l.who, expr: l.expr, text: fill(l.text) }; }
+      if (l.t === 'say') { if (l.text.trim()) yield { k: 'say', who: l.who, expr: l.expr, text: fill(l.text), tags: l.tags }; }
       else if (l.t === 'jalon' && l.name) { const v = val(l.val || 'vrai', true), o = S.f[l.name]; S.f[l.name] = l.op === '+=' ? (+o || 0) + +v : l.op === '-=' ? (+o || 0) - +v : v; yield { k: 'fx', text: l.name + ' = ' + (S.f[l.name] === true ? 'vrai' : S.f[l.name] === false ? 'faux' : S.f[l.name]) }; }
       else if (l.t === 'emo') { for (const a in l.ax) S.ax[a] = Math.max(-1, Math.min(1, Math.round((S.ax[a] + l.ax[a]) * 1000) / 1000)); yield { k: 'fx', text: lineText(l) }; }
       else if (l.t === 'lieu') { S.lieu = l.place; yield { k: 'fx', text: lineText(l) }; }
       else if (l.t === 'call') { if (node(l.to)) { const r = yield* run(l.to, S); if (r === 'fin') return 'fin'; } }
       else if (l.t === 'act') yield { k: 'act', who: l.who, text: lineText(l) };
-      else if (l.t === 'tel') yield { k: 'tel', out: l.dir === 'out', who: l.who, text: fill(l.text) };
+      else if (l.t === 'tel') yield { k: 'tel', out: l.dir === 'out', who: l.who, text: fill(l.text), tags: l.tags };
       else if (l.t === 'raw') { const m = /^\s*mur\s+\S+\s+"((?:[^"\\]|\\.)*)"[^\n]*$/i.exec(l.text); yield m ? { k: 'son', text: plain(fill(m[1])) } : { k: 'fx', text: l.text }; }
       else if (l.t !== 'note') yield { k: 'fx', text: lineText(l) };
     }
@@ -138,17 +143,17 @@ function story(log, details) {
   let who = null, pick = null;
   const ps = log.map(e => {
     const same = who; who = null;
-    if (e.k === 'say') { who = e.who || null; return h('p.story', null, e.who && same !== e.who && h('span.sp', null, col(e.who), name(e.who), details && e.expr && h('span.dim', { style: 'font-weight:500' }, e.expr.replace(/_/g, ' '))), rich(e.text)); }
-    if (e.k === 'pick') return pick = h('p.pick', null, e.text);
-    if (e.k === 'act') return h('p.did', null, (e.who ? name(e.who) + ' : ' : '') + e.text);
+    if (e.k === 'say') { who = e.who || null; return h('p.story', null, e.who && same !== e.who && h('span.sp', null, col(e.who), nameEl(e.who), details && e.expr && h('span.dim', { style: 'font-weight:500' }, e.expr.replace(/_/g, ' '))), rich(e.text, e.tags)); }
+    if (e.k === 'pick') return pick = h('p.pick', null, inked(e.text));
+    if (e.k === 'act') return h('p.did', null, e.who && [nameEl(e.who), ' : '], e.text);
     if (e.k === 'son') return h('p.did', null, e.text);
-    if (e.k === 'tel') return h('p.tel' + (e.out ? '.out' : ''), null, h('small', null, (e.out ? 'À ' : 'De ') + name(e.who)), rich(e.text));
+    if (e.k === 'tel') return h('p.tel' + (e.out ? '.out' : ''), null, h('small', null, (e.out ? 'À ' : 'De ') + name(e.who)), rich(e.text, e.tags));
     if (details) return h('p.fx', null, e.text);
     who = same; return null;
   });
   return { ps, pick };
 }
-return { h, dot, plain, colorOf, node, chr, lineText, title, nameOf, pretty, placeWord, placeName, begin, choose, story };
+return { h, dot, plain, colorOf, node, chr, lineText, title, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, story };
 };
 
 /* ---------- Partage en lecture ---------- */
@@ -156,11 +161,12 @@ return { h, dot, plain, colorOf, node, chr, lineText, title, nameOf, pretty, pla
 function readable(P, start) {
   const by = new Map(P.nodes.map(n => [n.id, n])), ids = new Map(), out = [], todo = [start];
   const ref = to => { if (!to || to[0] === '@') return to || null; if (!by.has(to)) return null; if (!ids.has(to)) { ids.set(to, 'n' + ids.size); todo.push(to); } return ids.get(to); };
-  const acts = new Map(), chars = new Set();
+  const acts = new Map(), chars = new Set(), places = new Set();
+  const link = l => { W.named(P, l.text || '').forEach(x => chars.add(x)); const t = (l.tags || []).filter(x => x[0] === 'l' && P.places.includes(x.slice(2))); t.forEach(x => places.add(x.slice(2))); return t.length ? t : undefined; };
   const lines = ls => ls.map(l => {
-    if (l.t === 'say') { if (!l.text.trim()) return null; if (l.who) chars.add(l.who); return { t: 'say', who: l.who || undefined, text: l.text }; }
+    if (l.t === 'say') { if (!l.text.trim()) return null; if (l.who) chars.add(l.who); return { t: 'say', who: l.who || undefined, text: l.text, tags: link(l) }; }
     if (l.t === 'act') { const a = P.acts.find(x => x.id === l.act); if (!a) return null; if (!acts.has(a.id)) acts.set(a.id, { id: 'a' + acts.size, name: a.name }); if (l.who) chars.add(l.who); return { t: 'act', who: l.who || undefined, act: acts.get(a.id).id }; }
-    if (l.t === 'tel') { chars.add(l.who); return { t: 'tel', dir: l.dir, who: l.who, text: l.text }; }
+    if (l.t === 'tel') { chars.add(l.who); return { t: 'tel', dir: l.dir, who: l.who, text: l.text, tags: link(l) }; }
     if (l.t === 'jalon') return { t: 'jalon', name: l.name, op: l.op, val: l.val };
     if (l.t === 'emo') return { t: 'emo', ax: l.ax };
     if (l.t === 'lieu') return { t: 'lieu', place: l.place };
@@ -173,16 +179,18 @@ function readable(P, start) {
     const n = by.get(todo.shift()), m = { id: ids.get(n.id), label: n.label, title: n.title || undefined, lines: lines(n.lines), exit: n.exit };
     if (n.exit === 'next' || n.exit === 'bulles') m.to = ref(n.to);
     if (n.exit === 'bulles') m.dur = n.dur;
+    if (n.exit !== 'next') n.branches.forEach(link);
     if (n.exit !== 'next') m.branches = n.branches.map(b => ({ text: b.text || undefined, cond: b.cond || undefined, sinon: b.sinon || undefined, color: n.exit === 'bulles' ? b.color : undefined, lines: lines(b.lines), to: ref(b.to) }));
     out.push(m);
   }
-  return { fil: 1, name: P.name, start: 'n0', chars: P.chars.filter(c => chars.has(c.id)).map(c => ({ id: c.id, name: c.name, color: c.color })), acts: [...acts.values()], nodes: out };
+  return { fil: 1, name: P.name, start: 'n0', chars: P.chars.filter(c => chars.has(c.id)).map(c => ({ id: c.id, name: c.name, color: c.color })), acts: [...acts.values()], places: places.size ? [...places].map(x => [x, W.placeWord(P, x), (P.placeColors || {})[x]]) : undefined, nodes: out };
 }
 /** Remet les champs omis, et refuse ce qui n'est pas une histoire. */
 function revive(d) {
   if (!d || d.fil !== 1 || !Array.isArray(d.nodes) || !d.nodes.length) throw new Error('histoire illisible');
   const lines = ls => (Array.isArray(ls) ? ls : []).map(l => ({ who: '', expr: '', text: '', ...l, text: String(l.text || '') }));
-  return { name: String(d.name || 'Histoire'), start: d.start, chars: d.chars || [], acts: d.acts || [], nodes: d.nodes.map(n => ({ title: '', to: null, dur: '', ...n, lines: lines(n.lines), branches: (n.branches || []).map(b => ({ cond: '', to: null, ...b, text: String(b.text || ''), lines: lines(b.lines) })) })) };
+  const pl = (Array.isArray(d.places) ? d.places : []).map(x => x.map(String)), by = k => Object.fromEntries(pl.map(x => [x[0], x[k]]));
+  return { places: pl.map(x => x[0]), placeNames: by(1), placeColors: by(2), name: String(d.name || 'Histoire'), start: d.start, chars: d.chars || [], acts: d.acts || [], nodes: d.nodes.map(n => ({ title: '', to: null, dur: '', ...n, lines: lines(n.lines), branches: (n.branches || []).map(b => ({ cond: '', to: null, ...b, text: String(b.text || ''), lines: lines(b.lines) })) })) };
 }
 const b64 = u => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
 const un64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));

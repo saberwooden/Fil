@@ -667,6 +667,25 @@ function spots(text, name) {
   for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + name.length)) if (!word(text[i - 1]) && !word(text[i + name.length])) out.push(i);
   return out;
 }
+const PLACE_COLORS = ['#4c9be8', '#5fb760', '#c987e8', '#e0813a', '#d9608f', '#3fb3a6', '#a08a5b', '#7f86e6'];
+/** Donne une couleur à chaque lieu qui n'en a pas, la moins utilisée d'abord. */
+function tintPlaces(p) {
+  const m = p.placeColors = p.placeColors || {};
+  p.places.forEach(x => { if (!m[x]) { const k = c => p.places.filter(y => m[y] === c).length; m[x] = [...PLACE_COLORS].sort((a, b) => k(a) - k(b))[0]; } });
+}
+/** Mot qui désigne un lieu dans une phrase. */
+const placeWord = (p, x) => (p.placeNames || {})[x] || x.split(':').pop().replace(/_/g, ' ');
+/** Découpe un texte : [{ text }, { text, ref: 'c:nora' }, …], pour colorer les noms et les lieux liés. */
+function segments(p, text, tags) {
+  const hits = [], low = text.toLowerCase();
+  p.chars.forEach(c => spots(text, c.name).forEach(i => hits.push([i, c.name.length, 'c:' + c.id])));
+  (tags || []).forEach(t => { if (t[0] !== 'l') return; const w = placeWord(p, t.slice(2)); spots(low, w.toLowerCase()).forEach(i => hits.push([i, w.length, t])); });
+  hits.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const out = []; let at = 0;
+  hits.forEach(([i, n, ref]) => { if (i < at) return; if (i > at) out.push({ text: text.slice(at, i) }); out.push({ text: text.slice(i, i + n), ref }); at = i + n; });
+  if (at < text.length) out.push({ text: text.slice(at) });
+  return out;
+}
 /** Personnages nommés dans un texte. */
 const named = (p, text) => p.chars.filter(c => spots(text, c.name).length).map(c => c.id);
 const lineRefs = (p, l) => [...new Set([...(l.t === 'say' || l.t === 'tel' ? named(p, l.text || '').map(x => 'c:' + x) : []), ...(l.tags || [])])];
@@ -696,6 +715,7 @@ function renamePlace(p, old, x) {
   const c = s => s ? s.split('"' + old + '"').join('"' + x + '"') : s;
   p.places = p.places.map(y => y === old ? x : y);
   if (p.placeNames && old in p.placeNames) { p.placeNames[x] = p.placeNames[old]; delete p.placeNames[old]; }
+  if (p.placeColors && p.placeColors[old]) { p.placeColors[x] = p.placeColors[old]; delete p.placeColors[old]; }
   p.nodes.forEach(n => {
     if (n.trig) { n.trig.lieu = (n.trig.lieu || '').split(/\s+/).map(y => y === old ? x : y).join(' '); n.trig.si = c(n.trig.si); }
     n.branches.forEach(b => { b.cond = c(b.cond); });
@@ -742,6 +762,6 @@ function check(p) {
   return out;
 }
 
-root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag };
+root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS };
 if (typeof module !== 'undefined') module.exports = root.Wall;
 })(typeof window !== 'undefined' ? window : globalThis);
