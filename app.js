@@ -38,15 +38,56 @@ const plain = s => String(s).replace(/\[\/?[a-z][^\]]*\]/gi, '').replace(/\s+/g,
 const colorOf = c => W.PALETTE[c] || (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '#8c98a4');
 
 /* ---------- Données, sauvegarde, annulation ---------- */
-const KEY = 'fil-projet';
+const KEY = 'fil-projet', IDX = 'fil-index';
+let idx = { cur: '', list: [{ id: '', name: 'Mon histoire' }] };       // '' : le projet des premières versions, gardé à sa place
+const pkey = id => id ? KEY + ':' + id : KEY;
 let P, last = '', undo = [], redo = [], view = 'plan', fileId, openId = null, cam = { x: 20, y: 90, z: 1 };
 let dbp = null;
 const db = () => dbp = dbp || new Promise((ok, no) => { const r = indexedDB.open('fil', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-const idbSet = async v => { const d = await db(); await new Promise((ok, no) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, KEY); t.oncomplete = ok; t.onerror = () => no(t.error); }); };
-const idbGet = async () => { const d = await db(); return new Promise((ok, no) => { const r = d.transaction('kv').objectStore('kv').get(KEY); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); };
-function store(s) {
-  let a = true; try { localStorage.setItem(KEY, s); } catch (e) { a = false; try { localStorage.removeItem(KEY); } catch (e2) {} }
-  idbSet(s).catch(() => { if (!a) toast('Enregistrement impossible : exporte une sauvegarde'); });
+const idbSet = async (k, v) => { const d = await db(); await new Promise((ok, no) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = ok; t.onerror = () => no(t.error); }); };
+const idbGet = async k => { const d = await db(); return new Promise((ok, no) => { const r = d.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); };
+function keep(k, s) {
+  let ok = true; try { localStorage.setItem(k, s); } catch (e) { ok = false; try { localStorage.removeItem(k); } catch (e2) {} }
+  return idbSet(k, s).catch(() => { if (!ok) toast('Enregistrement impossible : exporte une sauvegarde'); });
+}
+const store = s => keep(pkey(idx.cur), s);
+function saveIdx() { const e = idx.list.find(x => x.id === idx.cur); if (e && P) e.name = P.name; idx.updated = Date.now(); keep(IDX, JSON.stringify(idx)); }
+/** Lit les deux copies (localStorage, IndexedDB) et garde la plus récente. */
+async function newest(k, ok) {
+  let a = null, b = null;
+  try { a = JSON.parse(localStorage.getItem(k)); } catch (e) {}
+  try { b = JSON.parse(await Promise.race([idbGet(k), new Promise(r => setTimeout(r, 1500, null))])); } catch (e) {}
+  return [a, b].filter(x => x && ok(x)).sort((x, y) => (y.updated || 0) - (x.updated || 0))[0] || null;
+}
+const isProject = x => Array.isArray(x.nodes) && Array.isArray(x.files) && x.files.length > 0;
+function adopt(p) { P = p; last = JSON.stringify({ ...P, updated: 0 }); undo = []; redo = []; fileId = P.files[0].id; openId = null; play = null; $('#editor').hidden = true; }
+async function switchTo(id) {
+  if (softT) commit();
+  const p = await newest(pkey(id), isProject); if (!p) { toast('Projet introuvable'); return false; }
+  idx.cur = id; adopt(p); saveIdx(); paint(true); home(); return true;
+}
+/** Crée un projet à côté des autres et l'ouvre. */
+function addProject(p, demo) {
+  if (softT) commit();
+  const id = W.uid(); idx.list.push({ id, name: p.name, ...(demo ? { demo } : {}) }); idx.cur = id; adopt(p); P.updated = Date.now(); store(JSON.stringify(P)); saveIdx(); paint(true); home();
+}
+async function openExample(then) {
+  const e = idx.list.find(x => x.demo);
+  if (e) { if (!await switchTo(e.id)) return; }
+  else { const p = W.newProject('Exemple : La dernière rame'); W.importFile(p, 'story/la_derniere_rame.wall', window.FIL_EXEMPLE); W.layout(p, p.files[0].id); addProject(p, true); }
+  if (then) then();
+}
+function projects() {
+  menu('Projets', [
+    ...idx.list.map(e => ({ label: e.name, sub: e.id === idx.cur ? 'Ouvert' : null, icon: e.id === idx.cur ? 'go' : 'text', fn: () => { if (e.id !== idx.cur) switchTo(e.id); } })),
+    { label: 'Nouveau projet', icon: 'plus', fn: () => ask('Nouveau projet', '', v => { view = 'plan'; addProject(W.newProject(v)); }, { ph: 'Titre de l\'histoire' }) },
+    !idx.list.some(e => e.demo) && { label: 'Ouvrir l\'exemple', sub: 'Une courte histoire à lire et à démonter', icon: 'play', fn: () => openExample() },
+    { label: 'Renommer « ' + P.name + ' »', icon: 'pen', fn: () => ask('Nom du projet', P.name, v => { P.name = v; commit(); saveIdx(); paint(true); }) },
+    idx.list.length > 1 && { label: 'Supprimer « ' + P.name + ' »', icon: 'trash', danger: true, fn: () => sure('Supprimer ce projet ?', '« ' + P.name + ' » et ses ' + P.nodes.length + ' nœuds sont effacés de ce téléphone, sans retour possible.', 'Supprimer', () => {
+      const id = idx.cur; clearTimeout(softT); softT = 0; idx.list = idx.list.filter(e => e.id !== id);
+      try { localStorage.removeItem(pkey(id)); localStorage.removeItem('fil-lecture:' + id); } catch (e) {} idbSet(pkey(id), '').catch(() => {});
+      switchTo(idx.list[0].id);
+    }) }]);
 }
 /** À appeler après chaque changement. `soft` : frappe au clavier, regroupée. */
 let softT = 0;
@@ -68,7 +109,7 @@ function restore(from, to) {
   if (openId && !node(openId)) closeEditor(); else if (openId) drawEditor();
   paint();
 }
-function setProject(p) { P = p; last = ''; undo = []; redo = []; fileId = P.files[0].id; openId = null; $('#editor').hidden = true; commit(); home(); }
+function setProject(p) { P = p; last = ''; undo = []; redo = []; play = null; fileId = P.files[0].id; openId = null; $('#editor').hidden = true; commit(); saveIdx(); home(); }
 addEventListener('pagehide', () => { if (softT) commit(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && softT) commit(); });
 
@@ -212,7 +253,8 @@ function drawPlan() {
     h('p.dim', null, 'Un nœud, c\'est un bout de scène. Relie-les pour créer les branches.'),
     isIOS && !standalone && !inClaude && h('div.tip', null, 'Installe d\'abord l\'app : bouton Partager de Safari, puis « Sur l\'écran d\'accueil ». Ce que tu écris ici, dans Safari, ne suivra pas dans l\'app installée.'),
     h('button.btn', { onclick: () => addNode({ x: 40, y: 40 }, 'next', true) }, icon('plus'), 'Créer le premier nœud'),
-    h('button.btn.alt', { onclick: () => { view = 'export'; paint(true); } }, 'Importer des .wall ou une sauvegarde')));
+    h('button.btn.alt', { onclick: () => { view = 'export'; paint(true); } }, 'Importer des .wall ou une sauvegarde'),
+    !P.nodes.length && h('button.btn.alt', { onclick: () => openExample() }, 'Voir l\'exemple')));
   $('#bu').disabled = !undo.length; $('#br').disabled = !redo.length;
   drawWires(); applyCam();
 }
@@ -378,7 +420,8 @@ function portMenu(n, key, wire) {
 
 /* ---------- Chapitres ---------- */
 function chapters() {
-  menu('Chapitres', [
+  menu(P.name, [
+    { label: 'Changer de projet', sub: idx.list.length > 1 ? idx.list.length + ' projets' : 'Nouveau projet, exemple…', icon: 'list', fn: projects },
     ...P.files.map(f => ({ label: fname(f), sub: f.path + ' · ' + P.nodes.filter(n => n.file === f.id).length + ' nœuds', icon: f.id === fileId ? 'go' : 'text', fn: () => { fileId = f.id; buildPlan(); home(); } })),
     { label: 'Nouveau chapitre', icon: 'plus', fn: () => ask('Nouveau chapitre', '', v => { const s = v.split('/').map(W.slug).filter(Boolean).join('/'); if (!s) return; const path = 'story/' + s.replace(/^story\//, '') + '.wall'; if (P.files.some(f => f.path === path)) return toast('Ce chapitre existe déjà'); const f = { id: W.uid(), path, header: '' }; P.files.push(f); fileId = f.id; commit(); buildPlan(); home(); }, { ph: 'acte_1/le_bar', hint: 'Un chapitre = un fichier .wall. « acte_1/le_bar » le range dans le dossier acte_1.' }) },
     { label: 'Renommer « ' + fname(file(fileId)) + ' »', icon: 'pen', fn: () => ask('Emplacement du fichier', file(fileId).path, v => { if (!/\.wall$/.test(v)) v += '.wall'; if (P.files.some(f => f.path === v && f.id !== fileId)) return toast('Ce fichier existe déjà'); file(fileId).path = v; commit(); buildPlan(); }, { mono: true }) },
@@ -387,7 +430,7 @@ function chapters() {
 
 /* ---------- Écriture d'un nœud ---------- */
 function openEditor(id) { if (softT) commit(); openId = id; const e = $('#editor'); e.hidden = false; fileId = node(id).file; drawEditor(true); }
-function closeEditor() { if (softT) commit(); const n = node(openId); openId = null; $('#editor').hidden = true; if (view === 'plan') { if (n) { buildPlan(); const r = stage.getBoundingClientRect(), x = n.x * cam.z + cam.x, y = n.y * cam.z + cam.y; if (x < 0 || y < 60 || x > r.width - 120 || y > r.height - 120) goTo(n); } } }
+function closeEditor() { if (softT) commit(); const n = node(openId); openId = null; $('#editor').hidden = true; if (view === 'play' && play) return replay(true); if (view === 'plan') { if (n) { buildPlan(); const r = stage.getBoundingClientRect(), x = n.x * cam.z + cam.x, y = n.y * cam.z + cam.y; if (x < 0 || y < 60 || x > r.width - 120 || y > r.height - 120) goTo(n); } } }
 const grow = t => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
 function area(cls, val, ph, set, at = {}) { const t = h('textarea' + cls, { rows: 1, placeholder: ph, value: val, ...at, oninput: e => { set(t.value); grow(t); commit(true); } }); return t; }
 function drawEditor(top, focus) {
@@ -413,7 +456,7 @@ function drawEditor(top, focus) {
 const redraw = focus => { commit(); drawEditor(false, focus); };
 function nodeMenu(n) {
   menu(title(n), [
-    { label: 'Tester à partir d\'ici', icon: 'play', fn: () => { closeEditor(); startPlay(n.id); } },
+    { label: 'Lire à partir d\'ici', icon: 'play', fn: () => { closeEditor(); startPlay(n.id); } },
     { label: 'Voir le code .wall', icon: 'text', fn: () => code(n.label, W.writeNode(P, n)) },
     { label: 'Dupliquer', icon: 'copy', fn: () => { const m = JSON.parse(JSON.stringify(n)); m.id = W.uid(); m.x += 30; m.y += W.nodeHeight(n) + 30; m.trig = null; m.auto = true; m.pre = ''; m.title = n.title ? n.title + ' (copie)' : ''; const fresh = ls => ls.forEach(l => { l.id = W.uid(); }); fresh(m.lines); m.branches.forEach(b => { b.id = W.uid(); fresh(b.lines); }); m.label = W.autoLabel(P, m); P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); } },
     P.files.length > 1 && { label: 'Déplacer dans un autre chapitre', icon: 'go', fn: () => menu('Vers quel chapitre ?', P.files.filter(f => f.id !== n.file).map(f => ({ label: fname(f), icon: 'text', fn: () => { n.file = f.id; fileId = f.id; free(n); commit(); drawEditor(); } }))) },
@@ -601,13 +644,13 @@ function actForm(a, done) {
   draw(); if (isNew) nm.focus();
 }
 
-/* ---------- Tester ---------- */
+/* ---------- Lire ---------- */
 let play = null;
 function* run(id, S) {
   let cur = id, guard = 0;
   const env = k => k in S.ax ? S.ax[k] : k === 'lieu' ? S.lieu : S.f[k];
   const val = (c, dft) => { try { return W.parseExpr(c).ev(env); } catch (e) { return dft; } };
-  const fill = t => plain(t.replace(/\{([^}]+)\}/g, (m, x) => { const v = val(x, m); return v === undefined || v === false ? 'faux' : v === true ? 'vrai' : typeof v === 'number' ? Math.round(v * 100) / 100 : v; }));
+  const fill = t => (t.replace(/\{([^}]+)\}/g, (m, x) => { const v = val(x, m); return v === undefined || v === false ? 'faux' : v === true ? 'vrai' : typeof v === 'number' ? Math.round(v * 100) / 100 : v; }));
   function* lines(ls) {
     for (const l of ls) {
       if (l.t === 'say') { if (l.text.trim()) yield { k: 'say', who: l.who, expr: l.expr, text: fill(l.text) }; }
@@ -615,13 +658,14 @@ function* run(id, S) {
       else if (l.t === 'emo') { for (const a in l.ax) S.ax[a] = Math.max(-1, Math.min(1, Math.round((S.ax[a] + l.ax[a]) * 1000) / 1000)); yield { k: 'fx', text: lineText(l) }; }
       else if (l.t === 'lieu') { S.lieu = l.place; yield { k: 'fx', text: lineText(l) }; }
       else if (l.t === 'call') { if (node(l.to)) { const r = yield* run(l.to, S); if (r === 'fin') return 'fin'; } }
-      else if (l.t === 'act') yield { k: 'fx', text: (l.who ? (chr(l.who) || { name: l.who }).name + ' : ' : '') + lineText(l) };
-      else if (l.t === 'raw') yield { k: 'fx', text: l.text };
+      else if (l.t === 'act') yield { k: 'act', who: l.who, text: lineText(l) };
+      else if (l.t === 'tel') yield { k: 'tel', out: l.dir === 'out', who: l.who, text: fill(l.text) };
+      else if (l.t === 'raw') { const m = /^\s*mur\s+\S+\s+"((?:[^"\\]|\\.)*)"[^\n]*$/i.exec(l.text); yield m ? { k: 'son', text: plain(fill(m[1])) } : { k: 'fx', text: l.text }; }
       else if (l.t !== 'note') yield { k: 'fx', text: lineText(l) };
     }
   }
   while (true) {
-    const n = node(cur); if (!n) { yield { k: 'fx', text: cur ? nameOf(cur) : 'La suite est à écrire.' }; return 'fin'; }
+    const n = node(cur); if (!n) { S.todo = true; return 'fin'; }
     if (++guard > 500) { yield { k: 'fx', text: 'Boucle sans fin entre des nœuds : test arrêté.' }; return 'fin'; }
     S.f['vu.' + n.label] = true; S.at = n.id;
     if ((yield* lines(n.lines)) === 'fin') return 'fin';
@@ -629,15 +673,16 @@ function* run(id, S) {
     if (n.exit === 'next') to = n.to;
     else if (n.exit === 'cond') { const b = n.branches.find(x => x.sinon || val(x.cond, false)); if (!b) return 'fin'; if ((yield* lines(b.lines)) === 'fin') return 'fin'; to = b.to; }
     else {
-      to = undefined;
+      to = undefined; const seen = new Set();
       while (to === undefined) {
         guard = 0;
         const vis = n.branches.filter(b => !b.cond || !b.cond.trim() || val(b.cond, false));
-        const opts = vis.map(b => ({ text: fill(b.text) || '…', color: n.exit === 'bulles' && W.BUBBLES[b.color] }));
+        const opts = vis.map(b => ({ text: plain(fill(b.text)) || '…', seen: seen.has(b), color: n.exit === 'bulles' && W.BUBBLES[b.color] }));
         if (n.exit === 'bulles' && (n.dur || !vis.length)) opts.push({ text: 'Laisser passer le temps', wait: 1 });
         if (!opts.length) { yield { k: 'fx', text: 'Aucune option disponible.' }; return 'fin'; }
-        const i = yield { k: 'choice', opts }, b = vis[i];
+        const i = yield { k: 'choice', opts, bub: n.exit === 'bulles' }, b = vis[i];
         if (!b) { to = n.to; break; }
+        seen.add(b);
         if ((yield* lines(b.lines)) === 'fin') return 'fin';
         if (n.exit === 'bulles' && !b.to) continue;
         to = b.to === '@suite' ? n.to : b.to;
@@ -648,38 +693,85 @@ function* run(id, S) {
     cur = to;
   }
 }
-function startPlay(id) { play = { id, inputs: [] }; view = 'play'; replay(); }
-function replay() {
+const readKey = () => 'fil-lecture:' + idx.cur;
+let details = false;
+function startPlay(id, inputs) { play = { id, inputs: inputs || [] }; view = 'play'; paint(true); }
+/** Rejoue tous les choix depuis le départ : le récit suit donc toujours la dernière version du texte. */
+function replay(stay) {
+  if (!node(play.id)) { play = null; return drawPlay(); }
   const S = { f: {}, ax: Object.fromEntries(Object.keys(W.AXES).map(k => [k, 0])), lieu: '', at: play.id };
-  play.S = S; play.log = []; play.it = run(play.id, S); play.wait = null; play.over = false;
-  let k = 0; step();
-  while (k < play.inputs.length && !play.over) { if (play.wait) { const c = play.inputs[k++]; play.log.push({ k: 'pick', text: play.wait[c].text }); play.wait = null; step(c); } else { k++; step(); } }
-  drawPlay();
+  Object.assign(play, { S, log: [], it: run(play.id, S), wait: null, over: false });
+  flow();
+  for (let k = 0; k < play.inputs.length; k++) {
+    if (!play.wait || !play.wait.opts[play.inputs[k]]) { play.inputs.length = k; break; }   // l'histoire a changé depuis
+    choose(play.inputs[k]);
+  }
+  drawPlay(stay);
 }
-/** Avance jusqu'à la prochaine réplique, au prochain choix ou à la fin. */
-function step(input) {
+/** Déroule tout le récit jusqu'au prochain choix, ou jusqu'à la fin. */
+function flow(input) {
   let r = play.it.next(input);
-  while (true) {
-    if (r.done) { play.over = true; return; }
-    if (r.value.k === 'choice') { play.wait = r.value.opts; return; }
-    play.log.push(r.value);
-    if (r.value.k === 'say') return;
-    r = play.it.next();
-  }
+  while (!r.done && r.value.k !== 'choice') { play.log.push(r.value); r = play.it.next(); }
+  play.over = !!r.done; play.wait = r.done ? null : r.value;
 }
-function act(i) { play.inputs.push(i); if (play.wait) { play.log.push({ k: 'pick', text: play.wait[i].text }); play.wait = null; step(i); } else step(); drawPlay(); }
-function drawPlay() {
-  if (!play) {
-    const st = P.nodes.filter(n => n.trig && n.trig.debut), v = h('div.page', null, h('h1', null, 'Tester'), h('p.dim', null, 'Joue l\'histoire en texte seul, avec les choix, les jalons et les conditions.'));
-    if (!P.nodes.length) v.append(h('p', null, 'Crée d\'abord un nœud dans le plan.'));
-    else v.append(h('div', null, st.map(n => h('button.btn', { style: 'margin-bottom:8px', onclick: () => startPlay(n.id) }, icon('play'), 'Depuis le début : ' + title(n))), h('button.btn.alt', { onclick: () => pickNode('Commencer à', n => startPlay(n.id)) }, 'Commencer à un nœud précis')));
-    return $('#view').replaceChildren(v);
-  }
-  const bar = h('div.playbar', null,
-    play.wait ? play.wait.map((o, i) => h('button.opt', { onclick: () => act(i) }, o.color && dot(o.color), o.text)) : play.over ? h('p', { style: 'text-align:center;font-weight:700' }, 'Fin') : h('button.btn', { onclick: () => act(0), style: 'margin-bottom:8px' }, 'Continuer'),
-    h('div.row', null, h('button.lnk', { onclick: () => { if (play.inputs.length) { play.inputs.pop(); replay(); } } }, icon('undo'), 'Revenir'), h('div', { style: 'flex:1' }), h('button.lnk', { onclick: () => openEditor(play.S.at) }, icon('pen'), 'Modifier'), h('div', { style: 'flex:1' }), h('button.lnk', { onclick: () => { play = null; paint(true); } }, icon('x'), 'Quitter')));
-  const pg = h('div.page', null, h('div.log', null, play.log.map(e => e.k === 'say' ? h('p.story', null, e.who && h('span.sp', null, dot(colorOf((chr(e.who) || {}).color)), (chr(e.who) || { name: e.who }).name, e.expr && h('span.dim', { style: 'font-weight:500' }, e.expr.replace(/_/g, ' '))), e.text) : e.k === 'pick' ? h('p.pick', null, '› ' + e.text) : h('p.fx', null, e.text))));
-  $('#view').replaceChildren(pg, bar); pg.style.paddingBottom = bar.offsetHeight + 20 + 'px'; pg.scrollTop = 1e7;
+function choose(i) { play.log.push({ k: 'pick', text: play.wait.opts[i].text }); flow(i); }
+/** [i] et [b] du jeu s'affichent comme tels ; les autres balises sont retirées. */
+function rich(t) {
+  const root = h('span'); let at = root;
+  t.replace(/\[(\/?)([a-z]+)[^\]]*\]|([^[]+|\[)/gi, (m, end, tag, txt) => {
+    if (txt) at.append(txt);
+    else if (/^[ib]$/i.test(tag)) { if (!end) { const e = h(tag.toLowerCase() === 'i' ? 'em' : 'strong'); at.append(e); at = e; } else if (at !== root) at = at.parentNode; }
+    return '';
+  });
+  return root;
+}
+function readHome() {
+  const st = P.nodes.filter(n => n.trig && n.trig.debut), first = st.length ? st : P.nodes.slice(0, 1);
+  let sv = null; try { sv = JSON.parse(localStorage.getItem(readKey())); } catch (e) {}
+  const go = sv && node(sv.id) && sv.inputs.length > 0;
+  return h('div.page', null, h('h1', null, 'Lire'), h('p.dim', null, P.name),
+    P.nodes.length ? h('div.stack', null,
+      go && h('button.btn', { onclick: () => startPlay(sv.id, sv.inputs) }, icon('play'), 'Reprendre la lecture'),
+      first.map(n => h('button.btn' + (go ? '.alt' : ''), { onclick: () => startPlay(n.id) }, !go && icon('play'), first.length > 1 ? 'Lire : ' + title(n) : 'Lire depuis le début')),
+      h('button.btn.alt', { onclick: () => pickNode('Commencer à', n => startPlay(n.id)) }, 'Commencer à un nœud précis')) : h('p', null, 'Cette histoire est encore vide. Crée un premier nœud dans le plan.'),
+    (idx.list.length > 1 || !idx.list.some(e => e.demo)) && h('h2', null, 'Autres histoires'),
+    h('div', null, idx.list.filter(e => e.id !== idx.cur).map(e => h('button.it', { onclick: () => switchTo(e.id) }, icon('text'), h('span', null, e.name))),
+      !idx.list.some(e => e.demo) && h('button.it', { onclick: () => openExample(() => startPlay(P.nodes[0].id)) }, icon('play'), h('span', null, 'Lire l\'exemple', h('small', null, 'La dernière rame, une courte histoire à six fins')))));
+}
+function drawPlay(stay) {
+  if (!play) return $('#view').replaceChildren(readHome());
+  try { localStorage.setItem(readKey(), JSON.stringify({ id: play.id, inputs: play.inputs })); } catch (e) {}
+  const old = $('.read'), y = old ? old.scrollTop : 0, name = id => (chr(id) || { name: id }).name, col = id => dot(colorOf((chr(id) || {}).color));
+  let who = null, pick = null;
+  const ps = play.log.map(e => {
+    const same = who; who = null;
+    if (e.k === 'say') { who = e.who || null; return h('p.story', null, e.who && same !== e.who && h('span.sp', null, col(e.who), name(e.who), details && e.expr && h('span.dim', { style: 'font-weight:500' }, e.expr.replace(/_/g, ' '))), rich(e.text)); }
+    if (e.k === 'pick') return pick = h('p.pick', null, e.text);
+    if (e.k === 'act') return h('p.did', null, (e.who ? name(e.who) + ' : ' : '') + e.text);
+    if (e.k === 'son') return h('p.did', null, e.text);
+    if (e.k === 'tel') return h('p.tel' + (e.out ? '.out' : ''), null, h('small', null, (e.out ? 'À ' : 'De ') + name(e.who)), rich(e.text));
+    if (details) return h('p.fx', null, e.text);
+    who = same; return null;
+  });
+  const back = () => { play.inputs.pop(); replay(); }, again = () => { play.inputs = []; replay(); };
+  const w = play.wait, todo = play.S.todo;
+  const end = w ? h('div.choices', null, w.bub && h('div.dim.sm', { style: 'padding-bottom:8px' }, 'Pensées'),
+      w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : ''), { onclick: () => { play.inputs.push(i); choose(i); drawPlay(); } }, o.color && dot(o.color), h('span', null, o.text))))
+    : h('div.choices.stack', null, h('p.endw', null, todo ? 'La suite est à écrire' : 'Fin'),
+      todo && h('button.btn', { onclick: () => openEditor(play.S.at) }, icon('pen'), 'Écrire la suite'),
+      play.inputs.length > 0 && h('button.btn' + (todo ? '.alt' : ''), { onclick: back }, 'Changer le dernier choix'),
+      h('button.btn.alt', { onclick: again }, 'Relire depuis le début'));
+  const btn = (i, t, fn, off) => h('button', { onclick: fn, 'aria-label': t, disabled: off }, icon(i));
+  const pg = h('div.page.read', null, h('div.log', null, ps), end);
+  $('#view').replaceChildren(h('div.rbar', null,
+    btn('x', 'Quitter la lecture', () => { play = null; drawPlay(); }), h('span', null, title(node(play.S.at))),
+    btn('undo', 'Revenir au choix précédent', back, !play.inputs.length),
+    btn('pen', 'Modifier ce passage', () => openEditor(play.S.at)),
+    btn('more', 'Options de lecture', () => menu('Lecture', [
+      { label: details ? 'Masquer les détails techniques' : 'Afficher les détails techniques', sub: 'Jalons, émotions, commandes', icon: 'list', fn: () => { details = !details; drawPlay(true); } },
+      { label: 'Voir ce nœud sur le plan', icon: 'plan', fn: () => { const n = node(play.S.at); view = 'plan'; fileId = n.file; paint(true); goTo(n); } },
+      { label: 'Relire depuis le début', icon: 'loop', fn: again }]))), pg);
+  pg.scrollTop = stay ? y : pick ? pick.offsetTop - 60 : 0;
 }
 
 /* ---------- Exporter, importer ---------- */
@@ -710,7 +802,14 @@ function zip(list) {
 async function readFiles(fs) {
   const got = await Promise.all([...fs].map(async f => ({ name: f.name.replace(/\.txt$/i, ''), text: await f.text() })));
   const js = got.find(g => /\.json$/i.test(g.name) || g.text.trim().startsWith('{'));
-  if (js) { let p; try { p = JSON.parse(js.text); } catch (e) {} if (!p || !Array.isArray(p.nodes) || !Array.isArray(p.files) || !p.files.length) return toast('Ce n\'est pas une sauvegarde de Fil'); return P.nodes.length ? sure('Remplacer le projet ?', 'La sauvegarde contient ' + p.nodes.length + ' nœuds. Elle prend la place des ' + P.nodes.length + ' nœuds actuels.', 'Remplacer', () => { setProject(p); view = 'plan'; paint(true); home(); }) : (setProject(p), view = 'plan', paint(true), home()); }
+  if (js) {
+    let p; try { p = JSON.parse(js.text); } catch (e) {}
+    if (!p || !isProject(p)) return toast('Ce n\'est pas une sauvegarde de Fil');
+    if (!P.nodes.length) { setProject(p); view = 'plan'; paint(true); return home(); }
+    return menu('« ' + p.name + ' », ' + p.nodes.length + ' nœuds', [
+      { label: 'Ajouter comme nouveau projet', sub: 'Ne touche pas au projet ouvert', icon: 'plus', fn: () => { view = 'plan'; addProject(p); } },
+      { label: 'Remplacer « ' + P.name + ' »', sub: 'Ses ' + P.nodes.length + ' nœuds actuels disparaissent', icon: 'loop', danger: true, fn: () => { setProject(p); view = 'plan'; paint(true); home(); } }]);
+  }
   importWall(got);
 }
 function importWall(got) {
@@ -742,13 +841,13 @@ function exportPage() {
     h('p.dim.sm', null, 'Tout reste sur ce téléphone. Supprimer l\'app efface l\'histoire : garde une copie de temps en temps.'),
     h('button.btn.alt', { onclick: () => { const t = JSON.stringify(P, null, 1); inClaude ? copy(t) : share([{ path: W.slug(P.name) + '-sauvegarde.json', text: t }], 'application/json'); } }, inClaude ? 'Copier la sauvegarde' : 'Enregistrer une sauvegarde'),
     h('div', { style: 'margin-top:14px' }, toggle('Garder la position des nœuds dans les .wall', P.keepPos, v => { P.keepPos = v; commit(); })),
-    h('button.btn.danger', { onclick: () => sure('Repartir de zéro ?', 'Tout le projet est effacé de ce téléphone, sans retour possible.', 'Tout effacer', () => { setProject(W.newProject()); view = 'plan'; paint(true); }) }, 'Repartir de zéro'));
+    h('button.btn.danger', { onclick: () => sure('Repartir de zéro ?', '« ' + P.name + ' » est vidé, sans retour possible. Les autres projets ne bougent pas.', 'Tout effacer', () => { setProject(W.newProject(P.name)); view = 'plan'; paint(true); }) }, 'Repartir de zéro'));
 }
 
 /* ---------- Navigation ---------- */
 function paint(full) {
   const errs = W.check(P).filter(e => e.lvl === 'err').length;
-  $('#tabs').replaceChildren(...[['plan', 'Plan', 'plan'], ['lists', 'Listes', 'list'], ['play', 'Tester', 'play'], ['export', 'Exporter', 'out']].map(([k, t, i]) => h('button', { 'aria-current': view === k ? 'page' : null, onclick: () => { if (view === k && k !== 'plan') return; view = k; paint(true); } }, icon(i), t, k === 'export' && errs ? h('span.badge', null, String(errs)) : null)));
+  $('#tabs').replaceChildren(...[['plan', 'Plan', 'plan'], ['lists', 'Listes', 'list'], ['play', 'Lire', 'play'], ['export', 'Exporter', 'out']].map(([k, t, i]) => h('button', { 'aria-current': view === k ? 'page' : null, onclick: () => { if (view === k && k !== 'plan') return; view = k; paint(true); } }, icon(i), t, k === 'export' && errs ? h('span.badge', null, String(errs)) : null)));
   if (view === 'plan') { if (full || !stage || !stage.isConnected) buildPlan(); else drawPlan(); }
   else if (full || view !== 'play') {
     const pg = $('#view .page'), y = pg ? pg.scrollTop : 0;
@@ -758,13 +857,16 @@ function paint(full) {
 if (window.visualViewport) { const f = () => document.body.style.setProperty('--kb', Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop) + 'px'); visualViewport.addEventListener('resize', f); visualViewport.addEventListener('scroll', f); }
 
 (async () => {
-  let a = null, b = null;
-  try { a = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
-  try { b = JSON.parse(await Promise.race([idbGet(), new Promise(r => setTimeout(r, 1500, null))])); } catch (e) {}
-  P = [a, b].filter(x => x && Array.isArray(x.nodes) && x.files && x.files.length).sort((x, y) => (y.updated || 0) - (x.updated || 0))[0] || W.newProject();
-  last = JSON.stringify({ ...P, updated: 0 }); fileId = P.files[0].id; paint(true); home();
+  idx = await newest(IDX, x => Array.isArray(x.list) && x.list.length > 0) || idx;
+  let p = await newest(pkey(idx.cur), isProject);
+  if (!p) for (const e of idx.list) { p = await newest(pkey(e.id), isProject); if (p) { idx.cur = e.id; break; } }
+  adopt(p || W.newProject()); if (p) saveIdx(); paint(true); home();
   window.FIL = { get P() { return P; }, setProject };
-  if (!inClaude && 'serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!inClaude && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('Mise à jour prête : ferme puis rouvre l\'app'); });
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
 }

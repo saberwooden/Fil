@@ -1,8 +1,8 @@
 /* Hors ligne : tout est servi depuis le téléphone. Une nouvelle version,
    si elle existe, est téléchargée en arrière-plan et sert au lancement suivant. */
-const CACHE = 'fil-v1';
-const FILES = ['./', 'index.html', 'style.css', 'wall.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
-self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
+const CACHE = 'fil-v2';
+const FILES = ['./', 'index.html', 'style.css', 'wall.js', 'exemple.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('fil-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
