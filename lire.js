@@ -3,7 +3,7 @@
 (() => {
 'use strict';
 let P = null, play = null, key = '';
-const L = window.Lecteur(() => P), { h, inked, begin, choose, story } = L, view = document.getElementById('view');
+const L = window.Lecteur(() => P), { h, inked, begin, choose, story, bands } = L, view = document.getElementById('view');
 const hash = s => { let a = 5381; for (let i = 0; i < s.length; i++) a = (a * 33 ^ s.charCodeAt(i)) >>> 0; return a.toString(36); };
 
 function open(d) {
@@ -24,7 +24,7 @@ function draw() {
     : h('div.choices.stack', null, h('p.endw', null, play.S.todo ? 'À suivre…' : 'Fin'), play.inputs.length > 0 && h('button.btn', { onclick: back }, 'Changer le dernier choix'), h('button.btn.alt', { onclick: again }, 'Relire depuis le début'));
   const pg = h('div.page.read', null, h('div.log', null, !play.inputs.length && h('h1', { style: 'margin-bottom:20px' }, P.name), ps), end);
   view.replaceChildren(h('div.rbar', null, h('span', { style: 'text-align:left;padding-left:12px' }, P.name), play.inputs.length > 0 && h('button', { style: 'width:auto;padding:0 12px;font-weight:700;color:var(--accent)', onclick: back }, 'Revenir')), pg);
-  pg.scrollTop = pick ? pick.offsetTop - 60 : 0;
+  const lg = pg.querySelector('.log'); bands(lg, ps, play.log); pg.scrollTop = pick ? lg.offsetTop + pick.offsetTop - 60 : 0;
 }
 function choosePage(msg) {
   const inp = h('input', { type: 'file', hidden: true, onchange: async () => {

@@ -30,6 +30,7 @@ va rame.lumiere
 
 === rame.lumiere
 #@ 0,0 La lumière au bout du train
+# @bruit sifflement commence faible "fiuu…"
 "Tout au bout de la rame, une lumière se balance. Quelqu'un siffle un air lent, un peu faux."
 bulles 20s
     * gris "C'est sûrement quelqu'un qui travaille"
@@ -47,7 +48,11 @@ va rame.rencontre
 
 === rame.cachette
 #@ 0,0 La cachette
-"Elle se tasse entre deux rangées de sièges. Les pas approchent. Le sifflement s'arrête."
+"Elle se tasse entre deux rangées de sièges. Les pas approchent."
+# @bruit sifflement change fort "fiuu…"
+"Tout près."
+# @bruit sifflement arret
+"Le sifflement s'arrête."
 idriss "Je vois vos chaussures."
 choix
     * "Sortir, et en rire"
@@ -59,12 +64,15 @@ choix
 === rame.fuite
 #@ 0,0 Fin : la fuite
 "Une porte, un couloir, une grille mal fermée. L'air froid de la rue, d'un coup."
+# @bruit sifflement commence faible "fiuu…"
 "Loin derrière elle, le sifflement reprend. Le même air, qui s'arrête au même endroit."
+# @bruit sifflement arret
 "Elle ne saura jamais comment il finit."
 fin
 
 === rame.rencontre
 #@ 0,0 La rencontre
+# @bruit sifflement arret
 "Un homme en gilet orange, une lampe dans une main, un balai dans l'autre."
 idriss "La dernière fois, c'était un monsieur avec un canard. Il mordait."
 nora "Le canard ?"
