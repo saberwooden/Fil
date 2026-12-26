@@ -22,7 +22,6 @@ const dot = c => h('i.dot', { style: 'background:' + c });
 const plain = s => String(s).replace(/\[\/?[a-z][^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
 const colorOf = c => W.PALETTE[c] || (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '#8c98a4');
 const pretty = x => x.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
-const placeName = x => x.split(':').map(pretty).join(' · ');
 /** [i] et [b] du jeu s'affichent comme tels ; les autres balises sont retirées. */
 function rich(t) {
   const root = h('span'); let at = root;
@@ -38,6 +37,9 @@ root.Lecteur = getP => {
 const P = new Proxy({}, { get: (_, k) => getP()[k] });
 const node = id => P.nodes.find(n => n.id === id);
 const chr = id => P.chars.find(c => c.id === id);
+/** Nom d'un lieu : « Bar · Arrière-salle » dans les listes, « arrière-salle » dans une phrase. */
+const placeWord = x => (P.placeNames || {})[x] || x.split(':').pop().replace(/_/g, ' ');
+const placeName = x => [...x.split(':').slice(0, -1).map(pretty), placeWord(x).replace(/^./, c => c.toUpperCase())].join(' · ');
 function lineText(l) {
   switch (l.t) {
     case 'say': return plain(l.text) || '…';
@@ -146,7 +148,7 @@ function story(log, details) {
   });
   return { ps, pick };
 }
-return { h, dot, plain, colorOf, node, chr, lineText, title, nameOf, pretty, placeName, begin, choose, story };
+return { h, dot, plain, colorOf, node, chr, lineText, title, nameOf, pretty, placeWord, placeName, begin, choose, story };
 };
 
 /* ---------- Partage en lecture ---------- */

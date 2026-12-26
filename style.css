@@ -85,6 +85,9 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stro
 .ln textarea{padding:9px 12px}
 .ln .cmt{font-size:16px;background:none;color:var(--todo);padding:4px 12px;min-height:34px}
 .ln textarea.note{background:var(--todo-bg);font-style:normal}
+.tags{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0 2px}.tag{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:3px 10px;border-radius:16px;font-size:14px;font-weight:600;color:var(--dim);box-shadow:inset 0 0 0 1px var(--line)}.tag .dot,.fol .dot{margin:0}.tag svg.i,.chip svg.i{width:16px;height:16px}
+.card.dim{opacity:.28}.card.at{box-shadow:0 0 0 3px var(--accent),var(--shade)}
+.fol{position:absolute;left:10px;right:10px;top:calc(env(safe-area-inset-top) + 62px);display:flex;z-index:2;pointer-events:none}.fol .pill{pointer-events:auto;max-width:100%;padding-left:14px}.fol .pill>span{display:flex;align-items:center;gap:7px;padding-right:6px;font-size:15px;white-space:nowrap;overflow:hidden}.fol b{overflow:hidden;text-overflow:ellipsis}.fol .pill>span svg.i{width:18px;height:18px}
 .gap{display:flex;width:100%;height:26px;align-items:center;gap:8px;color:var(--dim);opacity:.75}.gap::before,.gap::after{content:"";flex:1;height:1px;background:var(--line)}.gap svg{width:15px;height:15px}
 .fields{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.fields input{width:auto;flex:1 1 90px}
 .step{display:flex;align-items:center;background:var(--card2);border-radius:12px;padding-left:12px;width:100%;font-weight:600;font-size:15px}.step span{flex:1}.step b{min-width:52px;text-align:center;font-variant-numeric:tabular-nums}.step button{width:46px;height:44px;text-align:center;font-size:22px;color:var(--accent)}

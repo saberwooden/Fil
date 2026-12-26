@@ -2,7 +2,7 @@
 {
 'use strict';
 const W = window.Wall, G = W.G, NS = 'http://www.w3.org/2000/svg';
-const { h, dot, plain, colorOf, node, chr, lineText, title, nameOf, pretty, placeName, begin, choose, story } = window.Lecteur(() => P);
+const { h, dot, plain, colorOf, node, chr, lineText, title, nameOf, pretty, placeWord, placeName, begin, choose, story } = window.Lecteur(() => P);
 const $ = (s, r = document) => r.querySelector(s);
 const inClaude = !!window.claude || /claudeusercontent|claude\.ai/.test(location.hostname);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -13,6 +13,7 @@ const ICON = {
   plan: 'M4 5h6v5H4zM14 14h6v5h-6zM14 4h6v5h-6zM10 7.5h4M7 10v6.5h7', list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
   play: 'M7 4.5v15l12-7.5z', out: 'M12 15V4M8 7.5 12 4l4 3.5M5 12v7h14v-7', plus: 'M12 5v14M5 12h14', undo: 'M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3', redo: 'm16 5 4 4-4 4M20 9H10a6 6 0 0 0 0 12h3',
   fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', tidy: 'M4 4h5v5H4zM4 15h5v5H4zM15 9.5h5v5h-5zM9 6.5h3v11H9M12 12h3', down: 'm6 9 6 6 6-6', back: 'm15 5-7 7 7 7', more: 'M5 12h.01M12 12h.01M19 12h.01',
+  pin: 'M12 21c-4-5-6-8-6-11a6 6 0 0 1 12 0c0 3-2 6-6 11zM12 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z',
   find: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4.5 4.5', go: 'M5 12h14M13 6l6 6-6 6', trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', up: 'M12 19V5M6 11l6-6 6 6', dn: 'M12 5v14M6 13l6 6 6-6',
   link: 'M9 15 15 9M10.5 6.5l2-2a4.5 4.5 0 0 1 6.5 6.5l-2 2M13.5 17.5l-2 2A4.5 4.5 0 0 1 5 13l2-2', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', x: 'M6 6l12 12M18 6 6 18', stop: 'M6 6h12v12H6z', cut: 'M6 6l12 12M8 8a2.5 2.5 0 1 1-3.5-3.5A2.5 2.5 0 0 1 8 8zM8 16a2.5 2.5 0 1 0-3.5 3.5A2.5 2.5 0 0 0 8 16zM18 6 8 16', loop: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5',
   fork: 'M4 12h6M10 12c4 0 3-6 9-6M10 12c4 0 3 6 9 6', cond: 'M12 4l8 8-8 8-8-8zM12 9v3.5M12 15.5h.01', bub: 'M4 11a7 6 0 0 1 14 0 7 6 0 0 1-10 5l-3 1 .7-2.6A6 6 0 0 1 4 11M19 18.5h.01M21 21h.01', text: 'M5 6h14M5 11h14M5 16h8',
@@ -47,7 +48,7 @@ async function newest(k, ok) {
   return [a, b].filter(x => x && ok(x)).sort((x, y) => (y.updated || 0) - (x.updated || 0))[0] || null;
 }
 const isProject = x => Array.isArray(x.nodes) && Array.isArray(x.files) && x.files.length > 0;
-function adopt(p) { P = p; last = JSON.stringify({ ...P, updated: 0 }); undo = []; redo = []; fileId = P.files[0].id; openId = null; play = null; $('#editor').hidden = true; }
+function adopt(p) { P = p; last = JSON.stringify({ ...P, updated: 0 }); undo = []; redo = []; fileId = P.files[0].id; openId = null; play = null; follow = null; $('#editor').hidden = true; }
 async function switchTo(id) {
   if (softT) commit();
   const p = await newest(pkey(id), isProject); if (!p) { toast('Projet introuvable'); return false; }
@@ -118,7 +119,7 @@ function ask(ttl, val, ok, { ph = '', btn = 'Valider', hint = '', mono } = {}) {
   const s = sheet(ttl, inp, hint && h('p.dim.sm', { style: 'margin:8px 2px 0' }, hint), h('button.btn', { style: 'margin-top:14px', onclick: go }, btn));
   inp.focus(); inp.select();
 }
-function sure(ttl, txt, btn, ok) { const s = sheet(ttl, h('p', null, txt), h('button.btn', { style: 'background:var(--err);color:var(--card)', onclick: () => { s.close(); ok(); } }, btn), h('button.btn.alt', { style: 'margin-top:8px', onclick: () => s.close() }, 'Annuler')); }
+function sure(ttl, txt, btn, ok, calm) { const s = sheet(ttl, h('p', null, txt), h('button.btn', { style: calm ? null : 'background:var(--err);color:var(--card)', onclick: () => { s.close(); ok(); } }, btn), h('button.btn.alt', { style: 'margin-top:8px', onclick: () => s.close() }, calm ? 'Laisser' : 'Annuler')); }
 const RAWKB = { autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', autocomplete: 'off' };
 
 /** Choix dans une liste, avec ajout sur place. */
@@ -135,6 +136,10 @@ const pickExpr = (c, cur, ok) => pick('Expression de ' + c.name, [{ id: '', name
 const pickStr = (ttl, key, cur, ok, ph, hint) => pick(ttl, P[key].map(x => ({ id: x, name: x })), cur, ok, { label: 'Ajouter', fn: r => ask(ttl, '', v => { v = W.fold(v).replace(/\s+/g, '_'); if (!P[key].includes(v)) P[key].push(v); r(v); }, { ph, hint, mono: true }) });
 const flagNames = () => { const u = W.flagUse(P); return [...new Set([...Object.keys(u.set), ...Object.keys(u.read)])].sort(); };
 const pickFlag = (cur, ok) => pick('Quel jalon ?', flagNames().map(x => ({ id: x, name: x })), cur, ok, { label: 'Nouveau jalon', fn: r => ask('Nouveau jalon', '', v => { v = W.cleanLabel(v); if (v) r(v); }, { ph: 'intro.a_menti', mono: true, hint: 'Un point sépare le fil et le détail.' }) });
+function findSheet() {
+  const s = pickNode('Aller à un nœud', n => goTo(n)), xs = [...P.chars.map(c => 'c:' + c.id), ...P.places.map(x => 'l:' + x)].map(x => [x, W.refNodes(P, x)]).filter(x => x[1].length);
+  if (xs.length) $('h3', s).after(h('div.help', { style: 'padding:0 0 12px' }, xs.map(([x, ns]) => h('button.chip.sm', { onclick: () => { s.close(); followAt = ns[0].id; followFrom(x); } }, refDot(x), h('span', null, refName(x)), h('span.dim', null, String(ns.length))))));
+}
 function pickNode(ttl, ok, except) {
   const inp = h('input', { placeholder: 'Chercher un titre, une réplique…', oninput: () => draw() }), box = h('div');
   const all = P.nodes.filter(n => n.id !== except).sort((a, b) => (b.file === fileId) - (a.file === fileId));
@@ -144,7 +149,7 @@ function pickNode(ttl, ok, except) {
     box.replaceChildren(...hit.map(n => h('button.it', { onclick: () => { s.close(); ok(n); } }, h('span', null, title(n), h('small', null, fname(file(n.file)) + ' · ' + n.label)))));
     if (!hit.length) box.append(h('p.dim', { style: 'padding-top:14px' }, 'Aucun nœud trouvé.'));
   };
-  const s = sheet(ttl, inp, box); draw();
+  const s = sheet(ttl, inp, box); draw(); return s;
 }
 
 /* ---------- Plan ---------- */
@@ -161,7 +166,7 @@ function buildPlan() {
       h('button.pill.ch', { onclick: chapters, 'aria-label': 'Changer de chapitre' }, h('span', null, fname(f)), icon('down')),
       h('div.grow'),
       h('div.pill', null,
-        h('button', { onclick: () => pickNode('Aller à un nœud', n => { goTo(n); }), 'aria-label': 'Chercher un nœud' }, icon('find')),
+        h('button', { onclick: findSheet, 'aria-label': 'Chercher un nœud' }, icon('find')),
         h('button', { id: 'bu', onclick: () => restore(undo, redo), 'aria-label': 'Annuler' }, icon('undo')),
         h('button', { id: 'br', onclick: () => restore(redo, undo), 'aria-label': 'Rétablir' }, icon('redo')))),
     h('div.pill.zoom', null,
@@ -170,6 +175,19 @@ function buildPlan() {
     h('div', { id: 'bin', hidden: true }, icon('trash'), 'Supprimer'),
     h('button', { id: 'fab', onclick: () => { const r = stage.getBoundingClientRect(); addMenu(toWorld(r.width / 2, r.height / 2), true); }, 'aria-label': 'Ajouter un nœud' }, icon('plus')));
   gestures(); drawPlan();
+}
+/* Suivi : met en avant les nœuds où apparaît un personnage ou un lieu. */
+let follow = null;
+const followed = () => follow ? W.refNodes(P, follow) : [];
+function followFrom(x) { if (openId) { openId = null; $('#editor').hidden = true; if (softT) commit(); } follow = x; const ns = followed(); view = 'plan'; paint(true); if (ns.length) goTo(ns.find(n => n.file === fileId) || ns[0]); drawFollow(); }
+let followAt = null;
+function drawFollow() {
+  $('.fol')?.remove(); if (!follow || view !== 'plan') return;
+  if (!refOk(follow)) { follow = null; return; }
+  const ns = followed(), i = Math.max(0, ns.findIndex(n => n.id === followAt)), go = d => { const n = ns[(i + d + ns.length) % ns.length]; followAt = n.id; goTo(n); drawPlan(); };
+  $('#view').append(h('div.fol', null, h('div.pill', null, h('span', null, refDot(follow), h('b', null, refName(follow)), h('span.dim', null, ns.length ? (i + 1) + ' / ' + ns.length : 'nulle part')),
+    ns.length > 1 && [h('button', { onclick: () => go(-1), 'aria-label': 'Nœud précédent' }, icon('back')), h('button', { onclick: () => go(1), 'aria-label': 'Nœud suivant' }, icon('go'))],
+    h('button', { onclick: () => { follow = null; drawPlan(); }, 'aria-label': 'Arrêter le suivi' }, icon('x')))));
 }
 const toWorld = (sx, sy) => ({ x: (sx - cam.x) / cam.z, y: (sy - cam.y) / cam.z });
 function applyCam() {
@@ -204,7 +222,9 @@ function drawPlan() {
   const bad = new Set(W.check(P).filter(e => e.lvl === 'err').map(e => e.node));
   world.querySelectorAll('.card').forEach(e => e.remove());
   const ns = P.nodes.filter(n => n.file === fileId);
-  ns.forEach(n => world.append(cardEl(n, bad.has(n.id))));
+  const fol = follow && new Set(followed().map(n => n.id));
+  ns.forEach(n => { const e = cardEl(n, bad.has(n.id)); if (fol && !fol.has(n.id)) e.classList.add('dim'); if (follow && n.id === followAt) e.classList.add('at'); world.append(e); });
+  drawFollow();
   $('.empty')?.remove();
   if (!ns.length) $('#view').append(h('div.empty', null,
     h('h1', null, P.nodes.length ? 'Chapitre vide' : 'Commence ton histoire'),
@@ -455,6 +475,46 @@ function linesEl(n, lines, main) {
   return h('div', null, lines.map((l, i) => [i || !main ? (i ? h('button.gap', { onclick: () => anyLine(lines, i), 'aria-label': 'Insérer une ligne ici' }, icon('plus')) : null) : h('button.gap', { onclick: () => anyLine(lines, 0), 'aria-label': 'Insérer une ligne ici' }, icon('plus')), lineEl(n, lines, l, i)]),
     h('div.adds', null, TYPES.slice(0, 3).map(t => h('button.chip.add' + (main ? '' : '.sm'), { onclick: () => insert(lines, lines.length, t[0]) }, icon('plus'), t[1])), h('button.chip.add' + (main ? '' : '.sm'), { onclick: () => others(lines, lines.length) }, 'Autre…')));
 }
+const refName = t => t[0] === 'l' ? placeName(t.slice(2)) : (chr(t.slice(2)) || {}).name, refDot = t => t[0] === 'l' ? icon('pin') : dot(colorOf((chr(t.slice(2)) || {}).color));
+const refOk = t => t[0] === 'l' ? P.places.includes(t.slice(2)) : !!chr(t.slice(2));
+let openRow = null;
+/** Champ de texte où l'on pioche personnages et lieux dans les listes. */
+function linkArea(n, l, ph, at) {
+  let glue = -1;                                  // espace ajouté après un nom : retiré si l'on tape une virgule ou un point
+  const t = area('.story', l.text, ph, () => {
+    if (glue > 0 && t.selectionStart === glue + 1 && /^ [.,…)]$/.test(t.value.slice(glue - 1, glue + 1))) { t.value = t.value.slice(0, glue - 1) + t.value.slice(glue); t.setSelectionRange(glue, glue); }
+    glue = -1; l.text = t.value; draw();
+  }, at), tags = h('div.tags'), row = h('div.help', { hidden: true });
+  const tag = (x, on) => { const s = new Set(l.tags || []); on ? s.add(x) : s.delete(x); if (s.size) l.tags = [...s]; else delete l.tags; };
+  const draw = () => {
+    const rs = W.lineRefs(P, l).filter(refOk); tags.hidden = !rs.length;
+    tags.replaceChildren(...rs.map(x => { const ex = (l.tags || []).includes(x); return h('button.tag', { 'aria-label': (ex ? 'Retirer le lien vers ' : 'Suivre ') + refName(x), onclick: () => { if (ex) { tag(x, false); commit(); draw(); } else followFrom(x); } }, refDot(x), refName(x), ex && h('span.dim', null, '✕')); }));
+  };
+  /* Écrit le nom à l'endroit du curseur. Un prénom se suit tout seul, un lieu garde un lien. */
+  const put = x => {
+    const a = t.selectionStart ?? t.value.length, z = t.selectionEnd ?? a, b = t.value.slice(0, a), e = t.value.slice(z);
+    let v = x[0] === 'l' ? placeWord(x.slice(2)) : chr(x.slice(2)).name;
+    if (x[0] === 'l' && (!b.trim() || /[.!?…]\s*$/.test(b))) v = v.replace(/^./, c => c.toUpperCase());
+    const ins = (b && !/[\s'’(«“"\-\]]$/.test(b) ? ' ' : '') + v + (/^[\s.,;:!?…)»”"]/.test(e) ? '' : ' ');
+    t.value = l.text = b + ins + e; if (x[0] === 'l') tag(x, true);
+    grow(t); draw(); commit(); t.focus(); t.setSelectionRange(a + ins.length, a + ins.length); glue = ins.endsWith(' ') ? a + ins.length : -1;
+  };
+  const chip = (x, fn) => h('button.chip.sm', { onpointerdown: e => e.preventDefault(), onclick: () => fn(x) }, refDot(x), h('span', null, x[0] !== 'l' ? refName(x) : P.places.some(y => y !== x.slice(2) && placeWord(y) === placeWord(x.slice(2))) ? placeName(x.slice(2)) : placeWord(x.slice(2))));
+  const fillRow = () => {
+    const here = W.nodeRefs(P, n), first = (a, b) => here.has(b) - here.has(a);
+    row.replaceChildren(...P.chars.map(c => 'c:' + c.id).sort(first).map(x => chip(x, put)), ...P.places.map(x => 'l:' + x).sort(first).map(x => chip(x, put)),
+      h('button.chip.sm.add', { onpointerdown: e => e.preventDefault(), onclick: () => menu('Ajouter à la liste et au texte', [{ label: 'Nouveau personnage', icon: 'plus', fn: () => newChar(id => { fillRow(); put('c:' + id); }) }, { label: 'Nouveau lieu', icon: 'plus', fn: () => placeForm(null, v => { fillRow(); put('l:' + v); }) }]) }, icon('plus'), 'Nouveau'),
+      h('button.chip.sm.add', { onpointerdown: e => e.preventDefault(), onclick: link }, icon('link'), 'Lier sans écrire'));
+  };
+  const link = () => {
+    const box = h('div'), paintBox = () => { const g = (ttl, xs) => xs.length > 0 && [h('label.f', null, ttl), h('div.chips', null, xs.map(x => h('button.chip' + ((l.tags || []).includes(x) ? '.on' : ''), { onclick: () => { tag(x, !(l.tags || []).includes(x)); paintBox(); } }, refDot(x), h('span', null, refName(x)))))]; box.replaceChildren(...[g('Personnages', P.chars.map(c => 'c:' + c.id)), g('Lieux', P.places.map(x => 'l:' + x))].flat().filter(Boolean)); };
+    paintBox(); const done = () => { commit(); draw(); };
+    const s = sheet('Qui, et où ?', h('p.dim', null, 'Pour une phrase comme « Elle entre » : le lien est suivi, le texte ne change pas.'), box, h('button.btn', { style: 'margin-top:16px', onclick: () => { s.close(); done(); } }, 'OK'));
+    s.addEventListener('click', e => { if (e.target === s) done(); });
+  };
+  t.addEventListener('focus', () => { if (openRow && openRow !== row) openRow.hidden = true; openRow = row; if (row.hidden) { fillRow(); row.hidden = false; } });
+  draw(); return h('div', null, t, row, tags);
+}
 function lineEl(n, lines, l, i) {
   const del = () => { const k = lines.indexOf(l); lines.splice(k, 1); redraw(lines[k - 1] && lines[k - 1].id); };
   const more = h('button.more', { onclick: () => menu(null, [
@@ -475,7 +535,7 @@ function lineEl(n, lines, l, i) {
   if (l.t === 'say') {
     const c = chr(l.who);
     head = [who('Narration'), c && h('button.who.soft', { onclick: () => pickExpr(c, l.expr, v => { l.expr = v; redraw(l.id); }) }, l.expr ? l.expr.replace(/_/g, ' ') : 'expression')];
-    body = area('.story', l.text, l.who ? 'Réplique…' : 'Narration…', v => { l.text = v; }, { 'data-f': l.id, enterkeyhint: 'enter', onkeydown: enter });
+    body = linkArea(n, l, l.who ? 'Réplique…' : 'Narration…', { 'data-f': l.id, enterkeyhint: 'enter', onkeydown: enter });
   } else if (l.t === 'act') {
     const a = P.acts.find(x => x.id === l.act);
     head = [(!a || (a.code || '{perso}').includes('{perso}')) && who(a && W.needsWho(a) ? '' : 'Personne'), h('button.chip.sm', { onclick: () => pickAct(l.act, v => { l.act = v; redraw(); }) }, h('span', null, a ? a.name : 'Choisir une action'))];
@@ -491,7 +551,7 @@ function lineEl(n, lines, l, i) {
     head = [h('span.who.soft', null, 'Pause'), h('input', { value: String(l.sec).replace('.', ','), inputmode: 'decimal', 'data-f': l.id, style: 'width:84px;text-align:center', 'aria-label': 'Secondes', oninput: e => { l.sec = Math.max(0, parseFloat(e.target.value.replace(',', '.')) || 0); commit(true); } }), h('span.dim', { style: 'padding-left:8px' }, 'secondes')];
   } else if (l.t === 'tel') {
     head = [h('button.who.soft', { onclick: () => { l.dir = l.dir === 'out' ? 'in' : 'out'; redraw(); } }, l.dir === 'out' ? 'Envoie à' : 'Reçoit de', icon('loop')), h('button.chip.sm', { onclick: () => pickStr('Quel contact ?', 'contacts', l.who, v => { l.who = v; redraw(l.id); }, 'contact') }, h('span', null, l.who || 'contact'))];
-    body = area('.story', l.text, 'Message…', v => { l.text = v; }, { 'data-f': l.id });
+    body = linkArea(n, l, 'Message…', { 'data-f': l.id });
   } else if (l.t === 'lieu') head = [h('span.who.soft', null, 'Va à'), h('button.chip.sm', { onclick: () => pickPlace(l.place, v => { l.place = v; redraw(); }) }, h('span', null, l.place ? placeName(l.place) : 'lieu'))];
   else if (l.t === 'call') head = [h('span.who.soft', null, 'Appelle'), h('button.chip.sm', { onclick: () => pickNode('Appeler', m => { l.to = m.id; redraw(); }, n.id) }, h('span', null, nameOf(l.to)))];
   else if (l.t === 'note') { head = [h('span.who.soft', null, 'Note')]; body = area('.note', l.text, 'Pour toi, invisible en jeu', v => { l.text = v; }, { 'data-f': l.id }); }
@@ -575,7 +635,7 @@ function listsPage() {
   return h('div.page', null, h('h1', { style: 'margin-bottom:14px' }, 'Listes'),
     h('div.seg', null, [['chars', 'Personnages'], ['acts', 'Actions'], ['places', 'Lieux'], ['flags', 'Jalons']].map(([k, t]) => h('button' + (listTab === k ? '.on' : ''), { onclick: () => { listTab = k; paint(true); } }, t))),
     h('div', null,
-      listTab === 'chars' && [P.chars.map(c => h('button.it', { onclick: () => charForm(c) }, dot(colorOf(c.color)), h('span', null, c.name, h('small', null, c.id + (c.exprs.length ? ' · ' + c.exprs.join(', ') : ''))), h('span.dim.sm', { style: 'flex:none' }, String(uses(l => l.who === c.id && l.t !== 'tel'))))), h('button.btn', { style: 'margin-top:14px', onclick: () => charForm(null) }, icon('plus'), 'Nouveau personnage')],
+      listTab === 'chars' && [P.chars.length > 0 && h('p.dim.sm', null, 'À droite : le nombre de nœuds où le personnage parle, agit ou est nommé.'), P.chars.map(c => h('button.it', { onclick: () => charForm(c) }, dot(colorOf(c.color)), h('span', null, c.name, h('small', null, c.id + (c.exprs.length ? ' · ' + c.exprs.join(', ') : ''))), h('span.dim.sm', { style: 'flex:none' }, String(W.refNodes(P, 'c:' + c.id).length)))), h('button.btn', { style: 'margin-top:14px', onclick: () => charForm(null) }, icon('plus'), 'Nouveau personnage')],
       listTab === 'acts' && [P.acts.map(a => h('button.it', { onclick: () => actForm(a) }, h('span', null, a.name, h('small.mono', { style: 'font-size:13px' }, a.code || 'evenement {perso}.' + W.slug(a.name))), h('span.dim.sm', { style: 'flex:none' }, String(uses(l => l.act === a.id))))), h('button.btn', { style: 'margin-top:14px', onclick: () => actForm(null) }, icon('plus'), 'Nouvelle action')],
       listTab === 'places' && [[...P.places].sort().map(x => { const u = W.placeUse(P, x).length; return h('button.it', { onclick: () => placeForm(x) }, h('span', null, placeName(x), h('small', null, x)), h('span.dim.sm', { style: 'flex:none' }, String(u))); }),
         !P.places.length && h('p.dim', null, 'Un lieu, et si besoin une pièce. Il sert à déclencher une scène quand le joueur y entre, ou à l\'y emmener.'),
@@ -586,19 +646,23 @@ function listsPage() {
 function placeForm(old, done) {
   const [a, b] = (old || '').split(':'), u = old ? W.placeUse(P, old) : [];
   const loc = h('input', { value: a || '', placeholder: 'Bar', ...RAWKB, oninput: () => show() }), room = h('input', { value: b || '', placeholder: 'Cabine', ...RAWKB, oninput: () => show() });
-  const id = () => [W.slug(loc.value), W.slug(room.value)].filter(Boolean).join(':'), out = h('pre', { style: 'margin-top:14px' }), show = () => { out.textContent = id() || '…'; }; show();
+  let own = !!(old && (P.placeNames || {})[old]);
+  const word = h('input', { value: old ? placeWord(old) : '', placeholder: 'arrière-salle', ...RAWKB, oninput: () => { own = !!word.value.trim(); } });
+  const id = () => [W.slug(loc.value), W.slug(room.value)].filter(Boolean).join(':'), out = h('pre', { style: 'margin-top:14px' }), show = () => { out.textContent = id() || '…'; if (!own) word.value = (room.value || loc.value).trim().replace(/_/g, ' ').replace(/^./, c => c.toLowerCase()); }; show();
   const locs = [...new Set(P.places.map(x => x.split(':')[0]))];
   const s = sheet(old ? placeName(old) : 'Nouveau lieu', h('label.f', { style: 'margin-top:0' }, 'Lieu'), loc,
     !old && locs.length > 0 && h('div.chips', { style: 'margin-top:8px' }, locs.map(x => h('button.chip.sm', { onclick: () => { loc.value = x; show(); } }, pretty(x)))),
-    h('label.f', null, 'Pièce (facultatif)'), room, out, h('p.dim.sm', { style: 'margin-top:8px' }, 'L\'identifiant utilisé dans le jeu.'),
+    h('label.f', null, 'Pièce (facultatif)'), room, h('label.f', null, 'Dans une phrase'), word, out, h('p.dim.sm', { style: 'margin-top:8px' }, 'L\'identifiant utilisé dans le jeu.'),
     h('button.btn', { style: 'margin-top:8px', onclick: () => {
       const v = id(); if (!W.slug(loc.value)) return toast('Il manque le lieu');
       if (v !== old && P.places.includes(v)) return toast('Ce lieu existe déjà');
       if (!old) P.places.push(v); else if (v !== old) W.renamePlace(P, old, v);
+      const nm = word.value.trim(); P.placeNames = P.placeNames || {}; if (nm && nm !== v.split(':').pop().replace(/_/g, ' ')) P.placeNames[v] = nm; else delete P.placeNames[v];
       s.close(); commit(); paint(true); if (done) done(v);
     } }, old ? 'Enregistrer' : 'Ajouter'),
+    old && h('button.btn.alt', { style: 'margin-top:8px', onclick: () => { s.close(); followFrom('l:' + old); } }, icon('plan'), 'Suivre sur le plan'),
     u.length > 0 && h('div', null, h('label.f', null, 'Utilisé dans'), u.map(n => h('button.it', { onclick: () => { s.close(); openEditor(n.id); } }, h('span', null, title(n)), icon('go')))),
-    old && h('button.btn.danger', { onclick: () => { s.close(); sure('Retirer ' + placeName(old) + ' ?', u.length ? 'Il est encore utilisé dans ' + u.length + (u.length > 1 ? ' nœuds' : ' nœud') + '. Ces nœuds seront signalés.' : 'Aucun nœud ne l\'utilise.', 'Retirer', () => { P.places = P.places.filter(x => x !== old); commit(); paint(true); }); } }, 'Retirer de la liste'));
+    old && h('button.btn.danger', { onclick: () => { s.close(); sure('Retirer ' + placeName(old) + ' ?', u.length ? 'Il est encore utilisé dans ' + u.length + (u.length > 1 ? ' nœuds' : ' nœud') + '. Ces nœuds seront signalés.' : 'Aucun nœud ne l\'utilise.', 'Retirer', () => { P.places = P.places.filter(x => x !== old); W.dropTag(P, 'l:' + old); commit(); paint(true); }); } }, 'Retirer de la liste'));
   if (!old) loc.focus();
 }
 const pickPlace = (cur, ok) => pick('Quel lieu ?', [...P.places].sort().map(x => ({ id: x, name: placeName(x) })), cur, ok, { label: 'Nouveau lieu', fn: f => placeForm(null, f) });
@@ -611,10 +675,13 @@ function charForm(c, done) {
     h('button.btn', { style: 'margin-top:18px', onclick: () => {
       d.name = nm.value.trim(); if (!d.name) return toast('Il manque le nom');
       d.exprs = [...new Set(ex.value.split(',').map(W.slug).filter(x => x && !W.COMMANDS.includes(x)))];
+      const old = !isNew && c.name !== d.name && c.name, hits = old ? W.countName(P, old) : 0;
       if (isNew) { let id = W.slug(d.name) || 'perso'; if (W.COMMANDS.includes(id) || /^\d/.test(id)) id = 'p_' + id; let k = 2, b = id; while (chr(id)) id = b + '_' + k++; c = { id, ...d }; P.chars.push(c); } else Object.assign(c, d);
       s.close(); commit(); paint(true); if (done) done(c);
+      if (hits) sure('Remplacer dans les textes ?', '« ' + old + ' » est écrit ' + hits + ' fois dans l\'histoire. Le remplacer par « ' + d.name + ' » ?', 'Remplacer', () => { W.replaceName(P, old, d.name); commit(); toast('Remplacé ' + hits + ' fois'); }, true);
     } }, isNew ? 'Ajouter' : 'Enregistrer'),
-    !isNew && h('button.btn.danger', { onclick: () => { const k = uses(l => l.who === c.id && l.t !== 'tel'); s.close(); sure('Supprimer ' + c.name + ' ?', k ? k + ' lignes l\'utilisent encore : elles seront signalées en erreur.' : 'Aucune ligne ne l\'utilise.', 'Supprimer', () => { P.chars = P.chars.filter(x => x !== c); commit(); paint(true); }); } }, 'Supprimer'));
+    !isNew && h('button.btn.alt', { style: 'margin-top:8px', onclick: () => { s.close(); followFrom('c:' + c.id); } }, icon('plan'), 'Suivre sur le plan'),
+    !isNew && h('button.btn.danger', { onclick: () => { const k = uses(l => l.who === c.id && l.t !== 'tel'); s.close(); sure('Supprimer ' + c.name + ' ?', k ? k + ' lignes l\'utilisent encore : elles seront signalées en erreur.' : 'Aucune ligne ne l\'utilise.', 'Supprimer', () => { P.chars = P.chars.filter(x => x !== c); W.dropTag(P, 'c:' + c.id); commit(); paint(true); }); } }, 'Supprimer'));
   if (isNew) nm.focus();
 }
 function actForm(a, done) {

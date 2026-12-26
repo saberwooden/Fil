@@ -193,7 +193,7 @@ const needsWho = a => /\{perso\}(?![._])/.test(a.code || '');
 const labelOf = (p, to) => to[0] === '#' ? to.slice(1) : ((p.nodes.find(n => n.id === to) || {}).label || '');
 function lineCode(p, l) {
   switch (l.t) {
-    case 'say': return l.text.trim() || l.text === ' ' ? [(l.who ? l.who + ' ' + (l.expr ? l.expr + ' ' : '') : '') + quote(l.text)] : [];
+    case 'say': return l.text.trim() || l.text === ' ' ? [(l.who ? l.who + ' ' + (l.expr ? l.expr + ' ' : '') : '') + quote(l.text.trim() ? l.text.replace(/ +$/, '') : l.text)] : [];
     case 'act': { const c = actionCode(p, l); return c ? c.split('\n') : []; }
     case 'jalon': return l.name ? ['jalon ' + l.name + ((l.op || '=') === '=' && (!l.val || l.val === 'vrai') ? '' : ' ' + l.op + ' ' + (l.val || '1'))] : [];
     case 'emo': { const k = Object.keys(l.ax || {}).filter(a => l.ax[a]); return k.length ? ['emotion ' + k.map(a => a + ' ' + signed(l.ax[a])).join(' ')] : []; }
@@ -206,11 +206,20 @@ function lineCode(p, l) {
   }
   return [];
 }
+/* Liens d'une ligne vers la liste des personnages et des lieux : l.tags = ['c:nora', 'l:bar:salle'].
+   Dans le .wall, ils voyagent dans le commentaire de fin de ligne : # @nora @lieu:bar:salle */
+const tagText = l => (l.tags || []).map(t => t[0] === 'l' ? '@lieu:' + t.slice(2) : '@' + t.slice(2)).join(' ');
+function readTags(p, note) {
+  const m = /^(?:@[a-z0-9_:]+(?:\s+|$))+/.exec(note || ''), o = {}; if (!m) return note ? { c: note } : o;
+  o.tags = m[0].trim().split(/\s+/).map(t => { if (t.startsWith('@lieu:')) { addPlace(p, t.slice(6)); return 'l:' + t.slice(6); } return 'c:' + t.slice(1); });
+  const rest = note.slice(m[0].length).trim(); if (rest) o.c = rest; return o;
+}
 function writeLines(p, lines, pad, out) {
   lines.forEach(l => {
     const code = lineCode(p, l);
     if (!code.length) return;
-    if (l.c && l.t !== 'note') code[code.length-1] += '   # ' + l.c.replace(/\n/g, ' ');
+    const cm = l.t === 'note' ? '' : [tagText(l), l.c].filter(Boolean).join(' ').replace(/\n/g, ' ');
+    if (cm) code[code.length-1] += '   # ' + cm;
     code.forEach(c => out.push(c.trim() ? pad + c : ''));
   });
 }
@@ -316,7 +325,7 @@ function matchAction(p, text) {
   return null;
 }
 function readLine(p, it, src) {
-  const C = it.note ? { c: it.note } : {};
+  const C = readTags(p, it.note);
   const raw = () => newLine('raw', it.kids.length ? { text: blockText(it, src) } : Object.assign({ text: it.text }, C));
   if (it.kids.length) return raw();
   const tk = tokenize(it.text);
@@ -652,22 +661,45 @@ function flagUse(p) {
   });
   return { set, read };
 }
-/** Nœuds qui utilisent un lieu : déclencheur, changement de lieu, ou condition. */
+/** Positions d'un prénom entier dans un texte (« Léo » mais pas « Léon »). */
+function spots(text, name) {
+  const out = [], word = c => !!c && /[\p{L}\p{N}_]/u.test(c); if (!name) return out;
+  for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + name.length)) if (!word(text[i - 1]) && !word(text[i + name.length])) out.push(i);
+  return out;
+}
+/** Personnages nommés dans un texte. */
+const named = (p, text) => p.chars.filter(c => spots(text, c.name).length).map(c => c.id);
+const lineRefs = (p, l) => [...new Set([...(l.t === 'say' || l.t === 'tel' ? named(p, l.text || '').map(x => 'c:' + x) : []), ...(l.tags || [])])];
+/** Tout ce qui apparaît dans un nœud : 'c:<perso>' et 'l:<lieu>'. */
+function nodeRefs(p, n) {
+  const out = new Set();
+  if (n.trig) (n.trig.lieu || '').split(/\s+/).filter(Boolean).forEach(x => out.add('l:' + x));
+  eachLines(n, ls => ls.forEach(l => {
+    if (l.who && l.t !== 'tel') out.add('c:' + l.who);
+    if (l.t === 'lieu' && l.place) out.add('l:' + l.place);
+    lineRefs(p, l).forEach(x => out.add(x));
+  }));
+  if (n.exit !== 'next') n.branches.forEach(b => named(p, b.text || '').forEach(x => out.add('c:' + x)));
+  return out;
+}
+const refNodes = (p, ref) => p.nodes.filter(n => nodeRefs(p, n).has(ref));
+/** Nœuds qui utilisent un lieu : déclencheur, changement de lieu, lien dans le texte, ou condition. */
 function placeUse(p, x) {
   const q = '"' + x + '"';
-  return p.nodes.filter(n => {
-    if (n.trig && ((n.trig.lieu || '').split(/\s+/).includes(x) || (n.trig.si || '').includes(q))) return true;
-    if (n.exit !== 'next' && n.branches.some(b => (b.cond || '').includes(q))) return true;
-    let f = false; eachLines(n, ls => ls.forEach(l => { if (l.t === 'lieu' && l.place === x) f = true; })); return f;
-  });
+  return p.nodes.filter(n => nodeRefs(p, n).has('l:' + x) || (n.trig && (n.trig.si || '').includes(q)) || (n.exit !== 'next' && n.branches.some(b => (b.cond || '').includes(q))));
 }
+function eachText(p, fn) { p.nodes.forEach(n => { eachLines(n, ls => ls.forEach(l => { if (l.t === 'say' || l.t === 'tel') fn(l); })); n.branches.forEach(fn); }); }
+const countName = (p, name) => { let k = 0; eachText(p, o => { k += spots(o.text || '', name).length; }); return k; };
+const replaceName = (p, old, name) => eachText(p, o => { spots(o.text || '', old).reverse().forEach(i => { o.text = o.text.slice(0, i) + name + o.text.slice(i + old.length); }); });
+function dropTag(p, ref) { p.nodes.forEach(n => eachLines(n, ls => ls.forEach(l => { if (l.tags) { l.tags = l.tags.filter(t => t !== ref); if (!l.tags.length) delete l.tags; } }))); }
 function renamePlace(p, old, x) {
   const c = s => s ? s.split('"' + old + '"').join('"' + x + '"') : s;
   p.places = p.places.map(y => y === old ? x : y);
+  if (p.placeNames && old in p.placeNames) { p.placeNames[x] = p.placeNames[old]; delete p.placeNames[old]; }
   p.nodes.forEach(n => {
     if (n.trig) { n.trig.lieu = (n.trig.lieu || '').split(/\s+/).map(y => y === old ? x : y).join(' '); n.trig.si = c(n.trig.si); }
     n.branches.forEach(b => { b.cond = c(b.cond); });
-    eachLines(n, ls => ls.forEach(l => { if (l.t === 'lieu' && l.place === old) l.place = x; if (l.t === 'raw') l.text = c(l.text); }));
+    eachLines(n, ls => ls.forEach(l => { if (l.t === 'lieu' && l.place === old) l.place = x; if (l.tags) l.tags = l.tags.map(t => t === 'l:' + old ? 'l:' + x : t); if (l.t === 'raw') l.text = c(l.text); }));
   });
 }
 function check(p) {
@@ -710,6 +742,6 @@ function check(p) {
   return out;
 }
 
-root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, addPlace, placeUse, renamePlace };
+root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag };
 if (typeof module !== 'undefined') module.exports = root.Wall;
 })(typeof window !== 'undefined' ? window : globalThis);
