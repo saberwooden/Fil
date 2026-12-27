@@ -2,7 +2,7 @@
 {
 'use strict';
 const W = window.Wall, G = W.G, NS = 'http://www.w3.org/2000/svg';
-const { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, noise, noiseSound, noiseName, begin, choose, story, bands } = window.Lecteur(() => P);
+const { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, story } = window.Lecteur(() => P);
 const $ = (s, r = document) => r.querySelector(s);
 const inClaude = !!window.claude || /claudeusercontent|claude\.ai/.test(location.hostname);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -49,7 +49,7 @@ async function newest(k, ok) {
   return [a, b].filter(x => x && ok(x)).sort((x, y) => (y.updated || 0) - (x.updated || 0))[0] || null;
 }
 const isProject = x => Array.isArray(x.nodes) && Array.isArray(x.files) && x.files.length > 0;
-function adopt(p) { P = p; W.upgradeNames(P); W.tintPlaces(P); W.syncNoises(P); last = JSON.stringify({ ...P, updated: 0 }); undo = []; redo = []; fileId = P.files[0].id; openId = null; play = null; follow = null; $('#editor').hidden = true; }
+function adopt(p) { P = p; W.upgradeNames(P); W.tintPlaces(P); last = JSON.stringify({ ...P, updated: 0 }); undo = []; redo = []; fileId = P.files[0].id; openId = null; play = null; follow = null; $('#editor').hidden = true; }
 async function switchTo(id) {
   if (softT) commit();
   const p = await newest(pkey(id), isProject); if (!p) { toast('Projet introuvable'); return false; }
@@ -81,7 +81,7 @@ function projects() {
 /** À appeler après chaque changement. `soft` : frappe au clavier, regroupée. */
 let softT = 0;
 function commit(soft) {
-  W.tintPlaces(P); W.syncNoises(P);
+  W.tintPlaces(P);
   if (soft) { clearTimeout(softT); softT = setTimeout(() => { softT = 0; commit(); }, 450); return; }
   clearTimeout(softT); softT = 0;
   const probe = JSON.stringify({ ...P, updated: 0 });
@@ -139,7 +139,7 @@ const pickStr = (ttl, key, cur, ok, ph, hint) => pick(ttl, P[key].map(x => ({ id
 const flagNames = () => { const u = W.flagUse(P); return [...new Set([...Object.keys(u.set), ...Object.keys(u.read)])].sort(); };
 const pickFlag = (cur, ok) => pick('Quel jalon ?', flagNames().map(x => ({ id: x, name: x })), cur, ok, { label: 'Nouveau jalon', fn: r => ask('Nouveau jalon', '', v => { v = W.cleanLabel(v); if (v) r(v); }, { ph: 'intro.a_menti', mono: true, hint: 'Un point sépare le fil et le détail.' }) });
 function findSheet() {
-  const s = pickNode('Aller à un nœud', n => goTo(n)), xs = [...P.chars.map(c => 'c:' + c.id), ...P.places.map(x => 'l:' + x), ...P.noises.map(z => 'b:' + z.id)].map(x => [x, W.refNodes(P, x)]).filter(x => x[1].length);
+  const s = pickNode('Aller à un nœud', n => goTo(n)), xs = [...P.chars.map(c => 'c:' + c.id), ...P.places.map(x => 'l:' + x)].map(x => [x, W.refNodes(P, x)]).filter(x => x[1].length);
   if (xs.length) $('h3', s).after(h('div.help', { style: 'padding:0 0 12px' }, xs.map(([x, ns]) => h('button.chip.sm', { onclick: () => { s.close(); followAt = ns[0].id; followFrom(x); } }, refDot(x), h('span', null, refName(x)), h('span.dim', null, String(ns.length))))));
 }
 function pickNode(ttl, ok, except) {
@@ -223,7 +223,7 @@ function drawPlan() {
   if (view !== 'plan' || !world) return;
   const bad = new Set(W.check(P).filter(e => e.lvl === 'err').map(e => e.node));
   world.querySelectorAll('.card').forEach(e => e.remove());
-  const ns = P.nodes.filter(n => n.file === fileId); planFlow = W.noiseFlow(P);
+  const ns = P.nodes.filter(n => n.file === fileId);
   const fol = follow && new Set(followed().map(n => n.id));
   ns.forEach(n => { const e = cardEl(n, bad.has(n.id)); if (fol && !fol.has(n.id)) e.classList.add('dim'); if (follow && n.id === followAt) e.classList.add('at'); world.append(e); });
   drawFollow();
@@ -238,19 +238,11 @@ function drawPlan() {
   $('#bu').disabled = !undo.length; $('#br').disabled = !redo.length;
   drawWires(); applyCam();
 }
-let planFlow = null;
-/** Bandes de bruit au-dessus d'une carte : pleine s'il dure, entamée s'il commence, coupée s'il s'arrête. */
-function noiseStrip(n) {
-  const a = planFlow.in.get(n.id), outs = Object.values(planFlow.out.get(n.id) || {}), ids = new Set(a.keys()), after = new Map();
-  outs.forEach(o => o.forEach((v, k) => { const x = after.get(k); after.set(k, { vol: Math.max(v.vol, x ? x.vol : 0), sure: v.sure && (!x || x.sure) }); ids.add(k); }));
-  W.eachLines(n, ls => ls.forEach(l => { const z = W.noiseOf(l); if (z && z.act !== 'off' && z.id2 !== '*' && noise(z.id2)) ids.add(z.id2); }));
-  return ids.size ? h('div.nz', { 'aria-hidden': 'true' }, [...ids].map(id => { const i = a.get(id), o = after.get(id), v = o || i || { vol: 2, sure: true }; return h('div.v' + v.vol + (i ? '' : '.in') + (o ? '' : '.out') + (v.sure ? '' : '.may'), { style: '--c:' + refTint('b:' + id) }, noiseSound(id)); })) : null;
-}
 function cardEl(n, bad) {
   const ls = W.shownLines(n), start = n.trig && (n.trig.debut || n.trig.lieu || n.trig.si);
-  return h('div.card' + (start ? '.start' : ''), { 'data-id': n.id, style: `left:${n.x}px;top:${n.y}px` }, noiseStrip(n),
-    h('div.hd', null, start && (() => { const i = icon('play'); i.classList.add('play'); return i; })(), (() => { const m = n.title && /^[^.]+\.(\d+)$/.exec(n.label); return m ? h('small', null, m[1]) : null; })(), h('span', null, title(n)), bad && h('i.bad'), n.exit !== 'next' && icon({ choix: 'fork', cond: 'cond', bulles: 'bub' }[n.exit])),
-    ls.length ? h('div.pv', null, ls.slice(0, G.MAXL).map(l => h('div', null, l.who && l.t !== 'tel' ? [dot(colorOf((chr(l.who) || {}).color)), nameEl(l.who), ' : '] : l.t === 'bruit' && l.id2 !== '*' ? dot(refTint('b:' + l.id2)) : null, l.t === 'say' ? inked(lineText(l), l.tags) : h('i', null, lineText(l)))), ls.length > G.MAXL && h('div', null, h('i', null, '+ ' + (ls.length - G.MAXL) + (ls.length - G.MAXL > 1 ? ' lignes' : ' ligne')))) : null,
+  return h('div.card' + (start ? '.start' : '') + (n.wall ? '.mur' : ''), { 'data-id': n.id, style: `left:${n.x}px;top:${n.y}px` },
+    h('div.hd', null, start && (() => { const i = icon('play'); i.classList.add('play'); return i; })(), (() => { const m = n.title && /^[^.]+\.(\d+)$/.exec(n.label); return m ? h('small', null, m[1]) : null; })(), h('span', null, title(n)), bad && h('i.bad'), n.wall && icon('wave'), n.exit !== 'next' && icon({ choix: 'fork', cond: 'cond', bulles: 'bub' }[n.exit])),
+    ls.length ? h('div.pv', null, ls.slice(0, G.MAXL).map(l => h('div', null, l.who && l.t !== 'tel' ? [dot(colorOf((chr(l.who) || {}).color)), nameEl(l.who), ' : '] : null, l.t === 'say' ? inked(lineText(l), l.tags) : h('i', null, lineText(l)))), ls.length > G.MAXL && h('div', null, h('i', null, '+ ' + (ls.length - G.MAXL) + (ls.length - G.MAXL > 1 ? ' lignes' : ' ligne')))) : null,
     W.ports(n).map(q => {
       const b = q.b, m = b && b.lines.filter(l => l.t !== 'note').length, to = q.to;
       let stub = null;
@@ -275,8 +267,6 @@ function drawWires() {
     const t = W.isRef(q.to) && node(q.to); if (!t || t.file !== fileId) return;
     const c = curve(n.x + G.W, W.portY(n, q.key), t.x, t.y + G.HEAD / 2);
     const hue = q.b && (n.exit === 'bulles' ? W.BUBBLES[q.b.color] : n.exit === 'choix' && q.b.tint && W.TINTS[q.b.tint]), col = hue ? ` style="stroke:${hue}"` : '';
-    const zs = planFlow && planFlow.out.get(n.id) && planFlow.out.get(n.id)[q.key];
-    if (zs) [...zs].forEach(([id, v], i) => { s += `<path class="nzw v${v.vol}${v.sure ? '' : ' may'}" transform="translate(0 ${-9 - i * 8})" d="${c.d}" style="stroke:${refTint('b:' + id)}"/>`; });
     s += `<path class="w" d="${c.d}"${col}/>`;
     m += `<g class="mid" data-from="${n.id}" data-key="${q.key}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`;
   }); });
@@ -358,7 +348,7 @@ function gestures() {
 document.addEventListener('gesturestart', e => e.preventDefault());
 
 /* ---------- Créer, relier ---------- */
-const KINDS = [['next', 'Passage', 'Répliques, narration, actions, puis la suite', 'text'], ['choix', 'Choix', 'Le joueur choisit, chaque option a sa branche', 'fork'], ['cond', 'Condition', 'La suite dépend d\'un jalon ou d\'une émotion', 'cond'], ['bulles', 'Bulles de pensée', 'Des pensées passent, certaines mènent ailleurs', 'bub']];
+const KINDS = [['next', 'Passage', 'Répliques, narration, actions, puis la suite', 'text'], ['mur', 'Derrière le mur', 'Ce qu\'on entend chez les voisins, en gris à la lecture', 'wave'], ['choix', 'Choix', 'Le joueur choisit, chaque option a sa branche', 'fork'], ['cond', 'Condition', 'La suite dépend d\'un jalon ou d\'une émotion', 'cond'], ['bulles', 'Bulles de pensée', 'Des pensées passent, certaines mènent ailleurs', 'bub']];
 const kinds = (ttl, fn, extra = []) => menu(ttl, [...KINDS.map(k => ({ label: k[1], sub: k[2], icon: k[3], fn: () => fn(k[0]) })), ...extra]);
 function setExit(n, kind) {
   if (n.exit === kind) return;
@@ -379,12 +369,14 @@ function free(n) {
   }
 }
 function addNode(pos, kind, first) {
-  const n = W.newNode(P, fileId, { x: Math.round(pos.x), y: Math.round(pos.y) }); setExit(n, kind);
+  const wall = kind === 'mur'; if (wall) kind = 'next';
+  const n = W.newNode(P, fileId, { x: Math.round(pos.x), y: Math.round(pos.y) }); setExit(n, kind); if (wall) n.wall = true;
   if (first && !P.nodes.length) n.trig = { debut: true, lieu: '', si: '', once: true, prio: 0 };
   P.nodes.push(n); free(n); commit(); openEditor(n.id); return n;
 }
 const addMenu = (w, center) => kinds('Ajouter un nœud', k => addNode({ x: w.x - (center ? G.W / 2 : 20), y: w.y - 20 }, k, true));
 function createFrom(n, key, kind, pos, before) {
+  const wall = kind === 'mur'; if (wall) kind = 'next';
   const old = before ? (key === 'main' ? n.to : n.branches.find(b => b.id === key).to) : null;
   const y = W.portY(n, key) - G.HEAD / 2;
   if (old && node(old) && node(old).file === n.file) {
@@ -392,7 +384,7 @@ function createFrom(n, key, kind, pos, before) {
     if (need > 0 && t.x > n.x) P.nodes.forEach(m => { if (m.file === n.file && m.x >= t.x) m.x += need; });
   }
   const m = W.newNode(P, n.file, { x: Math.round(pos ? pos.x : n.x + G.W + 110), y: Math.round(pos ? pos.y : y) });
-  m.to = old; setExit(m, kind);
+  m.to = old; setExit(m, kind); if (wall) m.wall = true;
   if (old && kind === 'cond') m.branches[m.branches.length - 1].to = old;
   P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); W.setPort(n, key, m.id); free(m); commit(); openEditor(m.id); return m;
 }
@@ -452,12 +444,14 @@ function drawEditor(top, focus) {
   const from = P.nodes.filter(m => W.ports(m).some(q => q.to === n.id) || (() => { let f = 0; W.eachLines(m, ls => ls.forEach(l => { if (l.t === 'call' && l.to === n.id) f = 1; })); return f; })());
   const body = h('div.scroll', null,
     h('div.from', null, h('span.dim.sm', null, from.length ? 'Vient de' : n.trig && (n.trig.debut || n.trig.lieu || n.trig.si) ? 'Se lance tout seul' : 'Rien n\'y mène encore'), from.map(m => h('button.chip.sm', { onclick: () => openEditor(m.id) }, h('span', { style: 'max-width:190px' }, title(m))))),
+    n.wall && h('div.murtag', null, icon('wave'), h('span', null, 'Derrière le mur : en gris à la lecture')),
     linesEl(n, n.lines, true),
     h('h2', null, 'Et ensuite'),
     h('div.seg', { role: 'tablist' }, [['next', 'Suite'], ['choix', 'Choix'], ['cond', 'Condition'], ['bulles', 'Bulles']].map(([k, t]) => h('button' + (n.exit === k ? '.on' : ''), { role: 'tab', 'aria-selected': String(n.exit === k), onclick: () => { setExit(n, k); commit(); drawEditor(); } }, t))),
     n.exit === 'next' ? destEl(n, 'main') : exitEl(n),
     trigEl(n),
     h('button.btn.danger', { style: 'margin-top:10px', onclick: () => dropNode(n) }, icon('trash'), 'Supprimer ce nœud'));
+  E.classList.toggle('mur', !!n.wall);
   E.replaceChildren(h('div.top', null,
     h('button', { onclick: closeEditor, 'aria-label': 'Retour au plan' }, icon('back')),
     h('input', { value: n.title, placeholder: title({ ...n, title: '' }), 'aria-label': 'Titre du nœud', enterkeyhint: 'done', onkeydown: e => { if (e.key === 'Enter') e.target.blur(); }, oninput: e => { n.title = e.target.value; commit(true); }, onchange: () => commit() }),
@@ -478,18 +472,18 @@ function nodeMenu(n, plan) {
   menu(title(n), [
     plan && { label: 'Ouvrir', icon: 'pen', fn: () => openEditor(n.id) },
     { label: 'Lire à partir d\'ici', icon: 'play', fn: () => { if (openId) closeEditor(); startPlay(n.id); } },
+    { label: n.wall ? 'Remettre en passage normal' : 'Passer derrière le mur', sub: n.wall ? null : 'Autre couleur sur le plan, texte en gris à la lecture', icon: 'wave', fn: () => { if (n.wall) delete n.wall; else n.wall = true; commit(); if (openId) drawEditor(); else drawPlan(); } },
     { label: 'Voir le code .wall', icon: 'text', fn: () => code(n.label, W.writeNode(P, n)) },
     { label: 'Dupliquer', icon: 'copy', fn: () => { const m = JSON.parse(JSON.stringify(n)); m.id = W.uid(); m.x += 30; m.y += W.nodeHeight(n) + 30; m.trig = null; m.auto = true; m.pre = ''; m.title = n.title ? n.title + ' (copie)' : ''; const fresh = ls => ls.forEach(l => { l.id = W.uid(); }); fresh(m.lines); m.branches.forEach(b => { b.id = W.uid(); fresh(b.lines); }); m.label = W.autoLabel(P, m); P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); } },
     P.files.length > 1 && { label: 'Déplacer dans un autre chapitre', icon: 'go', fn: () => menu('Vers quel chapitre ?', P.files.filter(f => f.id !== n.file).map(f => ({ label: fname(f), icon: 'text', fn: () => { n.file = f.id; fileId = f.id; if (n.auto) W.renameLabel(P, n, W.autoLabel(P, n)); free(n); commit(); if (openId) drawEditor(); else { buildPlan(); goTo(n); } } }))) },
     { label: 'Supprimer ce nœud', icon: 'trash', danger: true, fn: () => dropNode(n) }]);
 }
 
-const TYPES = [['say', 'Réplique'], ['nar', 'Narration'], ['act', 'Action'], ['bruit', 'Bruit', 'Derrière le mur : commence, change ou s\'arrête', 'wave'], ['jalon', 'Jalon', 'Retient un fait pour plus tard', 'pen'], ['emo', 'Émotion', 'Fait bouger les axes émotionnels', 'loop'], ['wait', 'Pause', 'En secondes', 'stop'], ['tel', 'Message téléphone', 'Reçu ou envoyé', 'bub'], ['lieu', 'Changer de lieu', '', 'go'], ['call', 'Appeler un nœud', 'Le joue, puis revient ici', 'link'], ['note', 'Note pour moi', 'Commentaire, jamais affiché en jeu', 'text'], ['raw', 'Ligne .wall libre', 'Son du mur, planche, lumière, séquence…', 'text']];
+const TYPES = [['say', 'Réplique'], ['nar', 'Narration'], ['act', 'Action'], ['jalon', 'Jalon', 'Retient un fait pour plus tard', 'pen'], ['emo', 'Émotion', 'Fait bouger les axes émotionnels', 'loop'], ['wait', 'Pause', 'En secondes', 'stop'], ['tel', 'Message téléphone', 'Reçu ou envoyé', 'bub'], ['lieu', 'Changer de lieu', '', 'go'], ['call', 'Appeler un nœud', 'Le joue, puis revient ici', 'link'], ['note', 'Note pour moi', 'Commentaire, jamais affiché en jeu', 'text'], ['raw', 'Ligne .wall libre', 'Son du mur, planche, lumière, séquence…', 'text']];
 function prevSpeaker(lines, i) { let a = null; for (let k = i - 1; k >= 0; k--) { const l = lines[k]; if (l.t === 'say' && l.who) { if (a === null) a = l.who; else if (l.who !== a) return l.who; } } return a; }
 function insert(lines, i, type) {
   const put = l => { lines.splice(i, 0, l); redraw(l.id); };
   if (type === 'say') { const who = prevSpeaker(lines, i) || (P.chars[0] || {}).id; if (who) return put(W.newLine('say', { who, expr: '', text: '' })); return newChar(id => put(W.newLine('say', { who: id, expr: '', text: '' }))); }
-  if (type === 'bruit') return addNoiseLine(lines, i, put);
   if (type === 'nar') return put(W.newLine('say', { who: '', expr: '', text: '' }));
   if (type === 'act') return pickAct('', act => { const a = P.acts.find(x => x.id === act); const fin = who => put(W.newLine('act', { act, who })); if ((a.code || '{perso}').includes('{perso}')) pickChar('', fin, W.needsWho(a) ? '' : 'Personne en particulier'); else fin(''); });
   if (type === 'jalon') return pickFlag('', name => put(W.newLine('jalon', { name, op: '=', val: 'vrai' })));
@@ -500,47 +494,14 @@ function insert(lines, i, type) {
   if (type === 'call') return pickNode('Appeler', n => put(W.newLine('call', { to: n.id })), openId);
   put(W.newLine(type, { text: '' }));
 }
-/* Bruits : ce qu'on entend à la ligne i, en suivant toute l'histoire. */
-function heardAt(n, lines, i) { const fl = W.noiseFlow(P), st = new Map(lines === n.lines ? fl.in.get(n.id) : fl.body.get(n.id)); lines.slice(0, i).forEach(l => W.hear(st, l)); return st; }
-const LOUD = ['', 'Faible', 'Moyen', 'Fort'];
-function noiseMenu(id, st, put) {
-  const v = st.vol, say = (act, vol) => () => put(W.newLine('bruit', { id2: id, act, ...(vol ? { vol } : {}) }));
-  menu(noiseName(id) + ', ' + W.VOL[v] + (st.sure ? '' : ' (selon le chemin)'), [{ label: 'S\'arrête ici', icon: 'stop', fn: say('off') }, v < 3 && { label: 'Devient plus fort', icon: 'up', fn: say('set', v + 1) }, v > 1 && { label: 'Devient plus faible', icon: 'dn', fn: say('set', v - 1) }]);
-}
-function addNoiseLine(lines, i, put) {
-  const st = heardAt(node(openId), lines, i), go = id => { if (id === '*') return put(W.newLine('bruit', { id2: '*', act: 'off' })); const o = st.get(id); o ? noiseMenu(id, o, put) : put(W.newLine('bruit', { id2: id, act: 'on', vol: 2 })); };
-  if (!P.noises.length) return noiseForm(null, go);
-  const s = pick('Quel bruit ?', P.noises.map(z => ({ id: z.id, name: z.name + (st.has(z.id) ? ' · en cours' : ''), color: z.color })), '', go, { label: 'Nouveau bruit', fn: ok => noiseForm(null, ok) });
-  if (st.size) $('.chips', $('#sheets').lastElementChild).append(h('button.chip', { onclick: () => { $('#sheets').lastElementChild.remove(); go('*'); } }, icon('stop'), 'Tout arrêter'));
-}
-function noiseForm(z, done) {
-  const isNew = !z; let color = z ? z.color : [...W.NOISE_COLORS].sort((a, b) => P.noises.filter(x => x.color === a).length - P.noises.filter(x => x.color === b).length)[0];
-  const nm = h('input', { value: z ? z.name : '', placeholder: 'Le lit' }), tx = h('input.story', { value: z ? z.text : '', placeholder: 'toc', ...RAWKB }), cols = h('div.chips');
-  const draw = () => cols.replaceChildren(...W.NOISE_COLORS.map(k => h('button.sw' + (color === k ? '.on' : ''), { style: '--c:' + k, 'aria-label': 'Couleur ' + k, onclick: () => { color = k; draw(); } }))); draw();
-  const s = sheet(isNew ? 'Nouveau bruit' : z.name, h('label.f', { style: 'margin-top:0' }, 'Nom'), nm, h('label.f', null, 'Ce qu\'on lit'), tx, h('label.f', null, 'Couleur'), cols,
-    h('button.btn', { style: 'margin-top:18px', onclick: () => {
-      const name = nm.value.trim(); if (!name) return toast('Il manque le nom');
-      if (isNew) { let id = W.slug(name) || 'bruit', b = id, k = 2; while (id === 'tous' || noise(id)) id = b + '_' + k++; z = { id }; P.noises.push(z); }
-      Object.assign(z, { name, text: tx.value.trim(), color }); s.close(); commit(); paint(true); if (done) done(z.id);
-    } }, isNew ? 'Ajouter' : 'Enregistrer'),
-    !isNew && h('button.btn.alt', { style: 'margin-top:8px', onclick: () => { s.close(); followFrom('b:' + z.id); } }, icon('plan'), 'Suivre sur le plan'),
-    !isNew && h('button.btn.danger', { onclick: () => { const k = uses(l => l.t === 'bruit' && l.id2 === z.id); s.close(); sure('Supprimer ' + z.name + ' ?', k ? 'Ses ' + k + (k > 1 ? ' lignes sont retirées' : ' ligne est retirée') + ' aussi.' : 'Aucune ligne ne l\'utilise.', 'Supprimer', () => { P.noises = P.noises.filter(x => x !== z); P.nodes.forEach(n => W.eachLines(n, ls => { for (let i = ls.length; i--;) if (ls[i].t === 'bruit' && ls[i].id2 === z.id) ls.splice(i, 1); })); commit(); paint(true); }); } }, 'Supprimer'));
-  if (isNew) nm.focus();
-}
-/** Bandes fines à gauche des lignes, dans l'écriture. */
-const track = st => st.size ? h('div.trk', { 'aria-hidden': 'true' }, [...st].slice(0, 3).map(([id, v]) => h('i.v' + v.vol + (v.sure ? '' : '.may'), { style: '--c:' + refTint('b:' + id) }))) : null;
-const others = (lines, i) => menu('Ajouter une ligne', TYPES.slice(4).map(t => ({ label: t[1], sub: t[2], icon: t[3], fn: () => insert(lines, i, t[0]) })));
+const others = (lines, i) => menu('Ajouter une ligne', TYPES.slice(3).map(t => ({ label: t[1], sub: t[2], icon: t[3], fn: () => insert(lines, i, t[0]) })));
 const anyLine = (lines, i) => menu('Insérer ici', TYPES.map(t => ({ label: t[1], sub: t[2], icon: t[3] || { say: 'bub', nar: 'text', act: 'play' }[t[0]], fn: () => insert(lines, i, t[0]) })));
 function linesEl(n, lines, main) {
-  const st = heardAt(n, lines, 0), here = main && st.size > 0 && h('div.from', null, h('span.dim.sm', null, 'On entend déjà'), [...st].map(([id, v]) => h('button.chip.sm', { onclick: () => noiseMenu(id, v, l => { lines.unshift(l); redraw(); }) }, h('i.lvl.v' + v.vol, { style: '--c:' + refTint('b:' + id) }), h('span', null, noiseName(id) + (v.sure ? '' : ' ?')))));
-  return h('div', null, here, lines.map((l, i) => {
-    const gap = (i || main) && h('div.tr', null, track(st), h('button.gap', { onclick: () => anyLine(lines, i), 'aria-label': 'Insérer une ligne ici' }, icon('plus')));
-    W.hear(st, l); return [gap, h('div.tr', null, track(st), lineEl(n, lines, l, i))];
-  }),
-    h('div.adds', null, TYPES.slice(0, 4).map(t => h('button.chip.add' + (main ? '' : '.sm'), { onclick: () => insert(lines, lines.length, t[0]) }, icon('plus'), t[1])), h('button.chip.add' + (main ? '' : '.sm'), { onclick: () => others(lines, lines.length) }, 'Autre…')));
+  return h('div', null, lines.map((l, i) => [i || !main ? (i ? h('button.gap', { onclick: () => anyLine(lines, i), 'aria-label': 'Insérer une ligne ici' }, icon('plus')) : null) : h('button.gap', { onclick: () => anyLine(lines, 0), 'aria-label': 'Insérer une ligne ici' }, icon('plus')), lineEl(n, lines, l, i)]),
+    h('div.adds', null, TYPES.slice(0, 3).map(t => h('button.chip.add' + (main ? '' : '.sm'), { onclick: () => insert(lines, lines.length, t[0]) }, icon('plus'), n.wall && t[0] === 'nar' ? 'Bruit' : t[1])), h('button.chip.add' + (main ? '' : '.sm'), { onclick: () => others(lines, lines.length) }, 'Autre…')));
 }
-const refName = t => t[0] === 'b' ? noiseName(t.slice(2)) : t[0] === 'l' ? placeName(t.slice(2)) : (chr(t.slice(2)) || {}).name, refDot = t => t[0] !== 'c' ? (() => { const i = icon(t[0] === 'b' ? 'wave' : 'pin'); i.style.color = refTint(t); return i; })() : dot(colorOf((chr(t.slice(2)) || {}).color));
-const refOk = t => t[0] === 'b' ? !!noise(t.slice(2)) : t[0] === 'l' ? P.places.includes(t.slice(2)) : !!chr(t.slice(2));
+const refName = t => t[0] === 'l' ? placeName(t.slice(2)) : (chr(t.slice(2)) || {}).name, refDot = t => t[0] === 'l' ? (() => { const i = icon('pin'); i.style.color = refTint(t); return i; })() : dot(colorOf((chr(t.slice(2)) || {}).color));
+const refOk = t => t[0] === 'l' ? P.places.includes(t.slice(2)) : !!chr(t.slice(2));
 /** Marge interne que certains navigateurs (iOS) ajoutent dans un champ : mesurée, pas supposée. */
 let slack = null;
 function innerSlack() {
@@ -629,16 +590,11 @@ function lineEl(n, lines, l, i) {
   let head, body;
   if (l.t === 'say') {
     const c = chr(l.who);
-    head = [who('Narration'), c && h('button.who.soft', { onclick: () => pickExpr(c, l.expr, v => { l.expr = v; redraw(l.id); }) }, l.expr ? l.expr.replace(/_/g, ' ') : 'expression')];
-    body = linkArea(n, l, (l.who ? 'Réplique…' : 'Narration…') + '  @ perso, / lieu', { 'data-f': l.id, enterkeyhint: 'enter', onkeydown: enter });
+    head = [who(n.wall ? 'Bruit' : 'Narration'), c && h('button.who.soft', { onclick: () => pickExpr(c, l.expr, v => { l.expr = v; redraw(l.id); }) }, l.expr ? l.expr.replace(/_/g, ' ') : 'expression')];
+    body = linkArea(n, l, (l.who ? 'Réplique…' : n.wall ? 'Bruit ou narration…' : 'Narration…') + '  @ perso, / lieu', { 'data-f': l.id, enterkeyhint: 'enter', onkeydown: enter });
   } else if (l.t === 'act') {
     const a = P.acts.find(x => x.id === l.act);
     head = [(!a || (a.code || '{perso}').includes('{perso}')) && who(a && W.needsWho(a) ? '' : 'Personne'), h('button.chip.sm', { onclick: () => pickAct(l.act, v => { l.act = v; redraw(); }) }, h('span', null, a ? a.name : 'Choisir une action'))];
-  } else if (l.t === 'bruit') {
-    const A = { on: 'commence', set: 'change', off: 's\'arrête', one: 'une seule fois' };
-    head = [h('button.who', { onclick: () => pick('Quel bruit ?', [...P.noises.map(z => ({ id: z.id, name: z.name, color: z.color })), ...(l.act === 'off' ? [{ id: '*', name: 'Tous les bruits' }] : [])], l.id2, v => { l.id2 = v; redraw(); }, { label: 'Nouveau bruit', fn: ok => noiseForm(null, ok) }) }, l.id2 === '*' ? icon('stop') : refDot('b:' + l.id2), h('span.nm', { style: '--c:' + refTint('b:' + l.id2) }, noiseName(l.id2))),
-      h('button.chip.sm', { onclick: () => pick('Que fait ce bruit ?', Object.keys(A).map(k => ({ id: k, name: A[k].replace(/^./, c => c.toUpperCase()) })), l.act, v => { l.act = v; if (v === 'off') delete l.vol; else { l.vol = l.vol || 2; if (l.id2 === '*') l.id2 = (P.noises[0] || {}).id || '*'; } redraw(); }) }, h('span', null, l.id2 === '*' ? 's\'arrêtent' : A[l.act]))];
-    if (l.act !== 'off') body = h('div.fields', null, [1, 2, 3].map(v => h('button.chip.sm' + ((l.vol || 2) === v ? '.on' : ''), { onclick: () => { l.vol = v; redraw(); } }, LOUD[v])));
   } else if (l.t === 'jalon') {
     const val = l.val == null ? 'vrai' : l.val, op = l.op || '=', mode = op !== '=' ? op : val === 'vrai' || val === 'faux' ? val : '=';
     head = [h('span.who.soft', null, 'Jalon'), h('button.chip.sm', { onclick: () => pickFlag(l.name, v => { l.name = v; redraw(); }) }, h('span', null, l.name))];
@@ -662,6 +618,7 @@ function prevOther(lines, k) { const w = lines[k - 1].who; for (let j = k - 2; j
 function split(n, at) {
   const m = W.newNode(P, n.file, { x: n.x + G.W + 110, y: n.y }), keep = { exit: n.exit, to: n.to, branches: n.branches, dur: n.dur };
   P.nodes.forEach(k => { if (k.file === n.file && k !== n && k.x > n.x + 40) k.x += G.W + 110; });
+  if (n.wall) m.wall = true;
   m.lines = n.lines.splice(at); Object.assign(m, keep); Object.assign(n, { exit: 'next', branches: [], to: m.id, dur: '' });
   P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); redraw(); toast('Nœud coupé en deux');
 }
@@ -734,7 +691,7 @@ function uses(fn) { let k = 0; P.nodes.forEach(n => W.eachLines(n, ls => ls.forE
 function listsPage() {
   const u = listTab === 'flags' && W.flagUse(P);
   return h('div.page', null, h('h1', { style: 'margin-bottom:14px' }, 'Listes'),
-    h('div.seg', null, [['chars', 'Persos'], ['acts', 'Actions'], ['places', 'Lieux'], ['noises', 'Bruits'], ['flags', 'Jalons']].map(([k, t]) => h('button' + (listTab === k ? '.on' : ''), { onclick: () => { listTab = k; paint(true); } }, t))),
+    h('div.seg', null, [['chars', 'Personnages'], ['acts', 'Actions'], ['places', 'Lieux'], ['flags', 'Jalons']].map(([k, t]) => h('button' + (listTab === k ? '.on' : ''), { onclick: () => { listTab = k; paint(true); } }, t))),
     h('div', null,
       listTab === 'chars' && [P.chars.length > 0 && h('p.dim.sm', null, 'À droite : le nombre de nœuds où le personnage parle, agit ou est nommé.'), P.chars.map(c => h('button.it', { onclick: () => charForm(c) }, dot(colorOf(c.color)), h('span', null, c.name, h('small', null, c.id + (c.exprs.length ? ' · ' + c.exprs.join(', ') : ''))), h('span.dim.sm', { style: 'flex:none' }, String(W.refNodes(P, 'c:' + c.id).length)))), h('button.btn', { style: 'margin-top:14px', onclick: () => charForm(null) }, icon('plus'), 'Nouveau personnage')],
       listTab === 'acts' && [P.acts.map(a => h('button.it', { onclick: () => actForm(a) }, h('span', null, a.name, h('small.mono', { style: 'font-size:13px' }, a.code || 'evenement {perso}.' + W.slug(a.name))), h('span.dim.sm', { style: 'flex:none' }, String(uses(l => l.act === a.id))))), h('button.btn', { style: 'margin-top:14px', onclick: () => actForm(null) }, icon('plus'), 'Nouvelle action')],
@@ -742,9 +699,6 @@ function listsPage() {
         !P.places.length && h('p.dim', null, 'Un lieu, et si besoin une pièce. Il sert à déclencher une scène quand le joueur y entre, ou à l\'y emmener.'),
         h('button.btn', { style: 'margin-top:14px', onclick: () => placeForm(null) }, icon('plus'), 'Nouveau lieu'),
         h('p.dim.sm', { style: 'margin-top:12px' }, 'Chaque lieu doit exister sous le même identifiant dans le jeu, sinon Godot signalera une erreur.')],
-      listTab === 'noises' && [P.noises.map(z => h('button.it', { onclick: () => noiseForm(z) }, refDot('b:' + z.id), h('span', null, z.name, h('small', null, z.text || 'sans texte')), h('span.dim.sm', { style: 'flex:none' }, String(W.refNodes(P, 'b:' + z.id).length)))),
-        !P.noises.length && h('p.dim', null, 'Un bruit de derrière le mur, comme « le lit » ou « une voix ». Dans un nœud, tu le fais commencer, changer ou s\'arrêter, et l\'app le suit d\'un nœud à l\'autre.'),
-        h('button.btn', { style: 'margin-top:14px', onclick: () => noiseForm(null) }, icon('plus'), 'Nouveau bruit')],
       listTab === 'flags' && [flagNames().map(f => h('button.it', { onclick: () => menu(f, [...new Set([...(u.set[f] || []), ...(u.read[f] || [])])].map(id => ({ label: title(node(id)), sub: [u.set[f]?.has(id) && 'posé', u.read[f]?.has(id) && 'testé'].filter(Boolean).join(' et '), icon: 'go', fn: () => openEditor(id) }))) }, h('span', null, f, h('small', null, 'posé ' + (u.set[f]?.size || 0) + ' fois, testé ' + (u.read[f]?.size || 0) + ' fois')))), !flagNames().length && h('p.dim', null, 'Un jalon retient un fait (« a menti ») pour s\'en servir dans une condition. Ajoute-en un dans un nœud avec « Autre… ».')]));
 }
 function placeForm(old, done, preset) {
@@ -861,7 +815,7 @@ function drawPlay(stay) {
       { label: 'Voir ce nœud sur le plan', icon: 'plan', fn: () => { const n = node(play.S.at); view = 'plan'; fileId = n.file; paint(true); goTo(n); } },
       { label: 'Partager en lecture', icon: 'out', fn: shareRead },
       { label: 'Relire depuis le début', icon: 'loop', fn: again }]))), pg);
-  const lg = $('.log', pg); bands(lg, ps, play.log); pg.scrollTop = stay ? y : pick ? lg.offsetTop + pick.offsetTop - 60 : 0;
+  pg.scrollTop = stay ? y : pick ? pick.offsetTop - 60 : 0;
 }
 
 /* ---------- Partager en lecture ---------- */

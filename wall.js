@@ -153,6 +153,10 @@ function renameFile(p, f, name) {
 }
 /** Projets d'avant les noms de chapitres : nomme les chapitres et numérote les nœuds nommés par l'app. */
 function upgradeNames(p) {
+  /* Une version de décembre 2026 avait des lignes « bruit » : elles deviennent de simples notes. */
+  const V = ['', 'faible', 'moyen', 'fort'], A = { on: 'commence', set: 'change', off: 's\'arrête', one: 'une fois' };
+  p.nodes.forEach(n => eachLines(n, ls => ls.forEach(l => { if (l.t !== 'bruit') return; const z = (p.noises || []).find(x => x.id === l.id2); l.text = 'Bruit : ' + (z ? z.name + (z.text ? ' « ' + z.text + ' »' : '') : l.id2 === '*' ? 'tous' : l.id2) + ', ' + A[l.act] + (l.vol ? ' (' + V[l.vol] + ')' : ''); l.t = 'note'; delete l.id2; delete l.act; delete l.vol; })));
+  delete p.noises;
   p.files.forEach(f => {
     if (f.name) return; f.name = guessName(p, f);
     p.nodes.filter(n => n.file === f.id && n.auto).sort((a, b) => a.x - b.x || a.y - b.y).forEach(n => renameLabel(p, n, autoLabel(p, n)));
@@ -247,7 +251,6 @@ function lineCode(p, l) {
     case 'call': return l.to ? ['appelle ' + labelOf(p, l.to)] : [];
     case 'note': return l.text.trim() ? l.text.split('\n').map(x => /^(#|\/\/)/.test(x.trim()) ? x : '# ' + x) : [];
     case 'raw': return l.text.trim() ? l.text.replace(/\s+$/, '').split('\n') : [];
-    case 'bruit': return l.id2 ? [noiseCode(p, l)] : [];
   }
   return [];
 }
@@ -258,65 +261,6 @@ function readTags(p, note) {
   const m = /^(?:@[a-z0-9_:]+(?:\s+|$))+/.exec(note || ''), o = {}; if (!m) return note ? { c: note } : o;
   o.tags = m[0].trim().split(/\s+/).map(t => { if (t.startsWith('@lieu:')) { addPlace(p, t.slice(6)); return 'l:' + t.slice(6); } return 'c:' + t.slice(1); });
   const rest = note.slice(m[0].length).trim(); if (rest) o.c = rest; return o;
-}
-/* Bruits qui durent. L'app les suit et les montre ; le jeu, lui, ne voit qu'un commentaire :
-   # @bruit lit commence fort "toc"     (commence | change | arret | une_fois ; faible | moyen | fort) */
-const VOL = ['', 'faible', 'moyen', 'fort'], ACTS = { on: 'commence', set: 'change', off: 'arret', one: 'une_fois' };
-const noiseCode = (p, l) => { const z = (p.noises || []).find(x => x.id === l.id2); return '# @bruit ' + (l.id2 === '*' ? 'tous' : l.id2) + ' ' + ACTS[l.act] + (l.act === 'off' ? '' : ' ' + VOL[l.vol || 2] + (z && z.text ? ' ' + quote(z.text) : '')); };
-function readNoise(p, comment) {
-  const m = /^#\s*@bruit\s+([a-z0-9_]+)\s+(commence|change|arret|une_fois)(?:\s+(faible|moyen|fort))?(?:\s+(".*"))?\s*$/.exec(comment); if (!m) return null;
-  const id = m[1] === 'tous' ? '*' : m[1], act = Object.keys(ACTS).find(k => ACTS[k] === m[2]);
-  if (id !== '*') addNoise(p, id, m[4] ? tokenize(m[4])[0].s : '');
-  return newLine('bruit', { id2: id, act, ...(act === 'off' ? {} : { vol: Math.max(1, VOL.indexOf(m[3] || 'moyen')) }) });
-}
-const NOISE_COLORS = ['#d9a441', '#e079a8', '#5f9fe0', '#7fb85a', '#a98ae0', '#e07a5f'];
-function addNoise(p, id, text) {
-  p.noises = p.noises || []; let z = p.noises.find(x => x.id === id);
-  if (!z) { const k = c => p.noises.filter(x => x.color === c).length; z = { id, name: id.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()), text: '', color: [...NOISE_COLORS].sort((a, b) => k(a) - k(b))[0] }; p.noises.push(z); }
-  if (text && !z.text) z.text = text; return z;
-}
-/** Ce qu'une ligne « mur » ou « silence » écrite à la main fait entendre : { id2, act, vol, text }. */
-function rawNoise(text) {
-  if (text.includes('\n')) return null;
-  const tk = tokenize(splitComment(text)[0]); if (!tk.length) return null;
-  if (tk[0].s === 'silence') { const a = tk[1]; return { id2: a && !['fondu'].includes(a.s) ? a.s.replace(/^#/, '') : '*', act: 'off' }; }
-  if (tk[0].s !== 'mur' || !tk[2] || !tk[2].q) return null;
-  const w = tk.slice(3).map(t => t.s), nm = w.find(x => /^#[a-z]/.test(x)), b = w.indexOf('boucle'), v = w.indexOf('volume');
-  const loud = v >= 0 ? parseFloat(w[v + 1]) : w.includes('etouffe') ? .35 : .7;
-  return { id2: nm ? nm.slice(1) : tk[1].s, act: b >= 0 && !/^\d+$/.test(w[b + 1] || '') ? 'on' : 'one', vol: loud < .45 ? 1 : loud >= .8 || w.includes('grand') ? 3 : 2, text: tk[2].s };
-}
-const noiseOf = l => l.t === 'bruit' ? l : l.t === 'raw' ? rawNoise(l.text) : null;
-/** Ajoute à la liste les bruits en boucle déjà écrits à la main dans l'histoire. */
-function syncNoises(p) { p.noises = p.noises || []; p.nodes.forEach(n => eachLines(n, ls => ls.forEach(l => { if (l.t !== 'raw') return; const z = rawNoise(l.text); if (z && z.act === 'on') addNoise(p, z.id2, z.text); }))); }
-/** Applique une ligne à l'état sonore : Map(id → { vol, sure }). */
-function hear(st, l) {
-  const z = noiseOf(l); if (!z) return st;
-  if (z.act === 'off') { if (z.id2 === '*') st.clear(); else st.delete(z.id2); }
-  else if (z.act === 'on') st.set(z.id2, { vol: z.vol || 2, sure: true });
-  else if (z.act === 'set') { const o = st.get(z.id2); if (o) st.set(z.id2, { vol: z.vol || 2, sure: o.sure }); }
-  return st;
-}
-/** Suit les bruits à travers toute l'histoire. Là où des branches se rejoignent, un bruit présent
-    dans une seule d'entre elles devient incertain (sure: false). */
-function noiseFlow(p) {
-  const by = new Map(p.nodes.map(n => [n.id, n])), inn = new Map(), out = new Map(), body = new Map(), inc = new Set(), Q = [];
-  const merge = (a, b) => { if (!a) return new Map(b); const m = new Map(); new Set([...a.keys(), ...b.keys()]).forEach(k => { const x = a.get(k), y = b.get(k); m.set(k, { vol: Math.max(x ? x.vol : 0, y ? y.vol : 0), sure: !!(x && y && x.sure && y.sure) }); }); return m; };
-  const same = (a, b) => a && a.size === b.size && [...b].every(([k, v]) => { const o = a.get(k); return o && o.vol === v.vol && o.sure === v.sure; });
-  const send = (to, st) => { if (!by.has(to)) return; const m = merge(inn.get(to), st); if (!same(inn.get(to), m)) { inn.set(to, m); Q.push(to); } };
-  const play = (st, ls) => ls.reduce((s, l) => { if (l.t === 'call') send(l.to, s); return hear(s, l); }, new Map(st));
-  const step = n => {
-    const st = play(inn.get(n.id), n.lines), o = {}; let acc = st, main = null;
-    if (n.exit === 'bulles') n.branches.forEach(b => { if (!b.to) acc = merge(acc, play(st, b.lines)); });
-    body.set(n.id, acc); main = acc;
-    if (n.exit !== 'next') n.branches.forEach(b => { const s = o[b.id] = play(acc, b.lines); if (b.to === '@suite') main = merge(main, s); else send(b.to, s); });
-    if (n.exit === 'next' || n.exit === 'bulles') { o.main = main; send(n.to, main); }
-    out.set(n.id, o);
-  };
-  p.nodes.forEach(n => { ports(n).forEach(q => inc.add(q.to)); eachLines(n, ls => ls.forEach(l => { if (l.t === 'call') inc.add(l.to); })); });
-  const run = () => { let k = 0; while (Q.length && k++ < 20000) step(by.get(Q.shift())); };
-  p.nodes.forEach(n => { if (!inc.has(n.id) || (n.trig && (n.trig.debut || n.trig.lieu || n.trig.si))) { inn.set(n.id, merge(inn.get(n.id), new Map())); Q.push(n.id); } }); run();
-  p.nodes.forEach(n => { if (!inn.has(n.id)) { inn.set(n.id, new Map()); Q.push(n.id); run(); } });
-  return { in: inn, out, body };
 }
 function writeLines(p, lines, pad, out) {
   lines.forEach(l => {
@@ -338,6 +282,7 @@ function writeNode(p, n) {
   const out = [];
   if (n.pre) out.push(...n.pre.split('\n'));
   out.push('=== ' + n.label);
+  if (n.wall) out.push('# @mur');
   const t = n.trig;
   if (t) {
     if (t.debut) out.push('@debut');
@@ -525,6 +470,7 @@ function importFile(p, path, text) {
     const n = s.node; let body = s.body;
     body = body.filter(it => {
       if (it.comment) {
+        if (/^#\s*@mur$/.test(it.comment)) { n.wall = true; return false; }
         const m = /^#@ (-?\d+),(-?\d+)(?: (.*))?$/.exec(it.comment);
         if (m && n.x === 0 && !n._pos) { n.x = +m[1]; n.y = +m[2]; n._pos = 1; if (m[3]) n.title = m[3]; return false; }
         return true;
@@ -572,7 +518,7 @@ function target(ctx, items, cont, after) {
   return n.id;
 }
 function simple(ctx, it) {
-  return it.comment ? readNoise(ctx.p, it.comment) || newLine('note', { text: stripComment(it.comment) }) : readLine(ctx.p, it, ctx.src);
+  return it.comment ? newLine('note', { text: stripComment(it.comment) }) : readLine(ctx.p, it, ctx.src);
 }
 function pushNotes(lines, items) { items.forEach(i => { if (i.comment) lines.push(newLine('note', { text: stripComment(i.comment) })); }); }
 
@@ -618,7 +564,7 @@ function fill(ctx, n, items, cont) {
   }
   n.to = cont;
 }
-function mergeNote(lines, l) { const q = lines[lines.length-1]; if (q && q.t === 'note' && l.t === 'note') q.text += '\n' + l.text; else lines.push(l); }
+function mergeNote(lines, l) { const q = lines[lines.length-1]; if (q && q.t === 'note') q.text += '\n' + l.text; else lines.push(l); }
 function fillBranch(ctx, b, items, after, n) {
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
@@ -675,7 +621,6 @@ function portY(n, key) {
   return n.y + G.HEAD + (l ? l * G.LINE + G.PAD : 0) + ports(n).findIndex(q => q.key === key) * G.ROW + G.ROW / 2;
 }
 function layout(p, fileId) {
-  const extra = Math.min(3, (p.noises || []).length) * 15;                // place des bandes de bruit au-dessus des cartes
   const ns = p.nodes.filter(n => n.file === fileId), by = new Map(ns.map(n => [n.id, n]));
   const incoming = new Map(ns.map(n => [n.id, 0]));
   ns.forEach(n => ports(n).forEach(q => { if (by.has(q.to)) incoming.set(q.to, incoming.get(q.to) + 1); }));
@@ -701,10 +646,10 @@ function layout(p, fileId) {
         want.set(n.id, ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length - G.HEAD / 2 : 0);
       });
       col.sort((a, b) => want.get(a.id) - want.get(b.id));
-      let y = -Infinity; col.forEach(n => { n.x = 40 + d * (G.W + 110); n.y = Math.round(Math.max(want.get(n.id), y)); y = n.y + nodeHeight(n) + 36 + extra; });
+      let y = -Infinity; col.forEach(n => { n.x = 40 + d * (G.W + 110); n.y = Math.round(Math.max(want.get(n.id), y)); y = n.y + nodeHeight(n) + 36; });
       const drift = col.reduce((a, n) => a + n.y - want.get(n.id), 0) / col.length;
       col.forEach(n => { n.y = Math.round(n.y - drift); });
-    } else { let y = 40; col.forEach(n => { n.x = 40; n.y = y; y += nodeHeight(n) + 60 + extra; }); }
+    } else { let y = 40; col.forEach(n => { n.x = 40; n.y = y; y += nodeHeight(n) + 60; }); }
   });
   const top = Math.min(...ns.map(n => n.y));
   if (ns.length) ns.forEach(n => { n.y += 40 - top; });
@@ -805,12 +750,11 @@ function nodeRefs(p, n) {
     if (l.who && l.t !== 'tel') out.add('c:' + l.who);
     if (l.t === 'lieu' && l.place) out.add('l:' + l.place);
     lineRefs(p, l).forEach(x => out.add(x));
-    const z = noiseOf(l); if (z && z.id2 !== '*') out.add('b:' + z.id2);
   }));
   if (n.exit !== 'next') n.branches.forEach(b => named(p, b.text || '').forEach(x => out.add('c:' + x)));
   return out;
 }
-const refNodes = (p, ref) => { const fl = ref[0] === 'b' && noiseFlow(p); return p.nodes.filter(n => nodeRefs(p, n).has(ref) || (fl && fl.in.get(n.id).has(ref.slice(2)))); };
+const refNodes = (p, ref) => p.nodes.filter(n => nodeRefs(p, n).has(ref));
 /** Nœuds qui utilisent un lieu : déclencheur, changement de lieu, lien dans le texte, ou condition. */
 function placeUse(p, x) {
   const q = '"' + x + '"';
@@ -833,7 +777,6 @@ function renamePlace(p, old, x) {
 }
 function check(p) {
   const out = [], E = (n, msg) => out.push({ lvl: 'err', node: n && n.id, msg }), W = (n, msg) => out.push({ lvl: 'warn', node: n && n.id, msg });
-  const fl = noiseFlow(p), zn = id => ((p.noises || []).find(z => z.id === id) || { name: id }).name;
   const seen = {}, reach = new Set(), labels = new Set(p.nodes.map(n => n.label));
   p.nodes.forEach(n => {
     if (seen[n.label]) E(n, 'Le nom technique « ' + n.label + ' » est utilisé deux fois.'); seen[n.label] = 1;
@@ -850,9 +793,6 @@ function check(p) {
       if (n.exit === 'cond' && !b.sinon && !okCond(b.cond)) E(n, 'Condition ' + (i + 1) + ' vide.');
       else if (okCond(b.cond)) cond(b.cond, b.text ? '« ' + b.text + ' »' : 'Condition ' + (i + 1));
     });
-    { const st = new Map(fl.in.get(n.id)); n.lines.forEach(l => { if (l.t === 'bruit' && l.id2 !== '*' && (l.act === 'off' || l.act === 'set') && !st.has(l.id2)) W(n, '« ' + zn(l.id2) + ' » ' + (l.act === 'off' ? 's\'arrête' : 'change') + ' sans avoir commencé.'); hear(st, l); }); }
-    eachLines(n, ls => ls.forEach(l => { if (l.t === 'bruit' && l.id2 !== '*' && !(p.noises || []).some(z => z.id === l.id2)) E(n, 'Le bruit « ' + l.id2 + ' » n\'est plus dans la liste.'); }));
-    { const on = new Set(); ports(n).forEach(q => { if (q.to === '@fin') [...fl.out.get(n.id)[q.key]].forEach(([k, v]) => { if (v.sure) on.add(zn(k)); }); }); if (on.size) W(n, [...on].map(x => '« ' + x + ' »').join(' et ') + (on.size > 1 ? ' durent' : ' dure') + ' encore à la fin.'); }
     ports(n).forEach(q => {
       if (isRef(q.to)) reach.add(q.to);
       else if (q.to && q.to[0] === '#') E(n, 'Mène à « ' + q.to.slice(1) + ' », qui n\'existe pas dans ce projet.');
@@ -875,6 +815,6 @@ function check(p) {
   return out;
 }
 
-root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, TINTS, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, renumber, renameFile, upgradeNames, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS, NOISE_COLORS, VOL, addNoise, syncNoises, noiseOf, noiseFlow, hear };
+root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, TINTS, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, renumber, renameFile, upgradeNames, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS };
 if (typeof module !== 'undefined') module.exports = root.Wall;
 })(typeof window !== 'undefined' ? window : globalThis);
