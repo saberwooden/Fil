@@ -904,7 +904,7 @@ function exportPage() {
   return h('div.page', null, h('h1', null, 'Exporter'),
     inClaude && h('div.tip', { style: 'margin-top:10px' }, 'Aperçu dans Claude : seule la copie marche ici. Le partage de fichiers et le mode hors ligne viennent avec l\'app installée.'),
     !fs.length && h('p.dim', null, 'Rien à exporter pour l\'instant.'),
-    errs.length ? h('div', null, h('h2', { style: 'color:var(--err)' }, errs.length + (errs.length > 1 ? ' erreurs' : ' erreur') + ' à corriger avant Godot'), errs.map(prob)) : fs.length ? h('p.dim', null, 'Aucune erreur. À ranger dans le dossier du jeu, aux emplacements indiqués.') : null,
+    errs.length ? h('div', null, h('h2', { style: 'color:var(--err)' }, errs.length + (errs.length > 1 ? ' erreurs' : ' erreur') + ' à corriger avant Godot'), errs.map(prob)) : fs.length ? h('p.dim', null, 'Aucune erreur. Les bulles et ce qui se passe derrière le mur sont écrits en commentaires (lignes « #| ») : le jeu les ignore, tu les places dans Godot.') : null,
     h('div', { style: 'margin-top:14px' }, fs.map(o => h('div.file', null, h('b', null, o.path), h('div.row', null, h('button.btn.alt', { onclick: () => code(baseName(o.path), o.text) }, 'Voir'), h('button.btn.alt', { onclick: () => copy(o.text) }, 'Copier'), !inClaude && h('button.btn.alt', { onclick: () => share([o]) }, 'Partager'))))),
     fs.length > 1 && !inClaude && h('button.btn', { onclick: () => share([{ path: 'story.zip', data: zip(fs) }], 'application/zip') }, icon('out'), 'Tout partager (.zip)'),
     todo.length ? h('details', null, h('summary', null, todo.length + (todo.length > 1 ? ' points' : ' point') + ' à revoir'), todo.map(prob)) : null,

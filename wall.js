@@ -262,13 +262,19 @@ function readTags(p, note) {
   o.tags = m[0].trim().split(/\s+/).map(t => { if (t.startsWith('@lieu:')) { addPlace(p, t.slice(6)); return 'l:' + t.slice(6); } return 'c:' + t.slice(1); });
   const rest = note.slice(m[0].length).trim(); if (rest) o.c = rest; return o;
 }
-function writeLines(p, lines, pad, out) {
+/* Bulles et bruits du mur se règlent dans Godot : ici, ils ne sont que des commentaires, « #| » devant
+   la ligne. L'import retire ce préfixe et retrouve tout. */
+const hush = s => '#|' + (s ? ' ' + s : '');
+const SOUND = /^\s*(mur|silence|bulles|bulle|reservoir|sequence)(\s|$)/i;
+/** `wall` : on est derrière le mur, le texte et la mise en scène se taisent (jalons et émotions restent actifs). */
+function writeLines(p, lines, pad, out, wall) {
   lines.forEach(l => {
     const code = lineCode(p, l);
     if (!code.length) return;
     const cm = l.t === 'note' ? '' : [tagText(l), l.c].filter(Boolean).join(' ').replace(/\n/g, ' ');
     if (cm) code[code.length-1] += '   # ' + cm;
-    code.forEach(c => out.push(c.trim() ? pad + c : ''));
+    const quiet = (wall && ['say', 'act', 'wait', 'raw'].includes(l.t)) || (l.t === 'raw' && SOUND.test(l.text));
+    code.forEach(c => { const s = c.trim() ? pad + c : ''; out.push(quiet ? hush(s) : s); });
   });
 }
 function goto(p, to) {
@@ -292,7 +298,7 @@ function writeNode(p, n) {
     if (+t.prio) out.push('@priorite ' + (+t.prio));
   }
   if (p.keepPos) out.push('#@ ' + Math.round(n.x) + ',' + Math.round(n.y) + (n.title ? ' ' + n.title.replace(/\n/g, ' ') : ''));
-  writeLines(p, n.lines, '', out);
+  writeLines(p, n.lines, '', out, n.wall);
   const B = n.branches, I = '    ';
   if (n.exit === 'choix') {
     if (!B.length) out.push('fin   # à écrire');
@@ -300,7 +306,7 @@ function writeNode(p, n) {
       out.push('', 'choix');
       B.forEach(b => {
         out.push(I + '* ' + quote(b.text || '…') + (okCond(b.cond) ? ' si ' + b.cond.trim() : '') + (b.tint && TINTS[b.tint] ? '   # @' + b.tint : ''));
-        writeLines(p, b.lines, I + I, out);
+        writeLines(p, b.lines, I + I, out, n.wall);
         out.push(I + I + goto(p, b.to));
       });
     }
@@ -309,23 +315,24 @@ function writeNode(p, n) {
     const conds = B.filter(b => !b.sinon), other = B.find(b => b.sinon);
     conds.forEach((b, i) => {
       out.push((i ? 'sinon si ' : 'si ') + (okCond(b.cond) ? b.cond.trim() : 'faux   # condition à écrire'));
-      writeLines(p, b.lines, I, out);
+      writeLines(p, b.lines, I, out, n.wall);
       out.push(I + goto(p, b.to));
     });
     if (other) {
       const pad = conds.length ? I : '';
       if (conds.length) out.push('sinon');
-      writeLines(p, other.lines, pad, out);
+      writeLines(p, other.lines, pad, out, n.wall);
       out.push(pad + goto(p, other.to));
     } else out.push('fin   # à écrire');
   } else if (n.exit === 'bulles') {
     if (B.length) {
-      out.push('', 'bulles' + (n.dur ? ' ' + n.dur + 's' : ''));
+      const q = ['bulles' + (n.dur ? ' ' + n.dur + 's' : '')];
       B.forEach(b => {
-        out.push(I + '* ' + (b.color || 'gris') + ' ' + quote(b.text || '…') + (b.opts ? ' ' + b.opts.trim() : '') + (b.to === '@suite' ? ' sortie' : '') + (okCond(b.cond) ? ' si ' + b.cond.trim() : ''));
-        writeLines(p, b.lines, I + I, out);
-        if (b.to && b.to !== '@suite') out.push(I + I + goto(p, b.to));
+        q.push(I + '* ' + (b.color || 'gris') + ' ' + quote(b.text || '…') + (b.opts ? ' ' + b.opts.trim() : '') + (b.to === '@suite' ? ' sortie' : '') + (okCond(b.cond) ? ' si ' + b.cond.trim() : ''));
+        { const x = []; writeLines(p, b.lines, I + I, x); q.push(...x.map(s => s.replace(/^#\| ?/, ''))); }
+        if (b.to && b.to !== '@suite') q.push(I + I + goto(p, b.to));
       });
+      out.push('', ...q.map(hush));
     }
     out.push(goto(p, n.to));
   } else out.push(goto(p, n.to));
@@ -427,6 +434,7 @@ function simpleBubbles(it) {
 const stripComment = c => c.replace(/^#+\s?/, '');
 
 function importFile(p, path, text) {
+  text = text.replace(/\r/g, '').replace(/^#\| ?/gm, '');
   const { src, items } = parseTree(text);
   for (const l of src) {                                   // personnages déclarés dans ce fichier
     const t = splitComment(l)[0].trim();
