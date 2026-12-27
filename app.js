@@ -17,9 +17,10 @@ const ICON = {
   pin: 'M12 21c-4-5-6-8-6-11a6 6 0 0 1 12 0c0 3-2 6-6 11zM12 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z',
   find: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4.5 4.5', go: 'M5 12h14M13 6l6 6-6 6', trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', up: 'M12 19V5M6 11l6-6 6 6', dn: 'M12 5v14M6 13l6 6 6-6',
   link: 'M9 15 15 9M10.5 6.5l2-2a4.5 4.5 0 0 1 6.5 6.5l-2 2M13.5 17.5l-2 2A4.5 4.5 0 0 1 5 13l2-2', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', x: 'M6 6l12 12M18 6 6 18', stop: 'M6 6h12v12H6z', cut: 'M6 6l12 12M8 8a2.5 2.5 0 1 1-3.5-3.5A2.5 2.5 0 0 1 8 8zM8 16a2.5 2.5 0 1 0-3.5 3.5A2.5 2.5 0 0 0 8 16zM18 6 8 16', loop: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5',
-  fork: 'M4 12h6M10 12c4 0 3-6 9-6M10 12c4 0 3 6 9 6', cond: 'M12 4l8 8-8 8-8-8zM12 9v3.5M12 15.5h.01', bub: 'M4 11a7 6 0 0 1 14 0 7 6 0 0 1-10 5l-3 1 .7-2.6A6 6 0 0 1 4 11M19 18.5h.01M21 21h.01', text: 'M5 6h14M5 11h14M5 16h8', box: 'M4 8.5h16V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM6 5.5h12M8 2.5h8',
+  fork: 'M4 12h6M10 12c4 0 3-6 9-6M10 12c4 0 3 6 9 6', cond: 'M12 4l8 8-8 8-8-8zM12 9v3.5M12 15.5h.01', bub: 'M4 11a7 6 0 0 1 14 0 7 6 0 0 1-10 5l-3 1 .7-2.6A6 6 0 0 1 4 11M19 18.5h.01M21 21h.01', text: 'M5 6h14M5 11h14M5 16h8', paste: 'M8 5H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2M9 3.5h6v3H9zM12 10.5v6M9.5 14l2.5 2.5 2.5-2.5', box: 'M4 8.5h16V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM6 5.5h12M8 2.5h8',
 };
 function icon(n) { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(NS, 'path'); p.setAttribute('d', ICON[n]); if (n === 'more' || n === 'list') p.setAttribute('stroke-width', '2.6'); s.append(p); return s; }
+const hush = () => $('#toast').classList.remove('on', 'tap');
 let toastT; function toast(m, act, fn) {
   const t = $('#toast'), hide = () => t.classList.remove('on', 'tap');
   t.replaceChildren(m); if (act) t.append(h('button', { onclick: () => { hide(); fn(); } }, act));
@@ -49,7 +50,7 @@ async function newest(k, ok) {
   return [a, b].filter(x => x && ok(x)).sort((x, y) => (y.updated || 0) - (x.updated || 0))[0] || null;
 }
 const isProject = x => Array.isArray(x.nodes) && Array.isArray(x.files) && x.files.length > 0;
-function adopt(p) { P = p; W.upgradeNames(P); W.tintPlaces(P); last = JSON.stringify({ ...P, updated: 0 }); undo = []; redo = []; fileId = P.files[0].id; openId = null; play = null; follow = null; gid = ''; sel = null; $('#editor').hidden = true; }
+function adopt(p) { P = p; W.upgradeNames(P); W.tintPlaces(P); last = JSON.stringify({ ...P, updated: 0 }); undo = []; redo = []; fileId = P.files[0].id; openId = null; play = null; follow = null; gid = ''; sel = null; clip = null; $('#editor').hidden = true; }
 async function switchTo(id) {
   if (softT) commit();
   const p = await newest(pkey(id), isProject); if (!p) { toast('Projet introuvable'); return false; }
@@ -93,14 +94,14 @@ function commit(soft) {
 }
 function restore(from, to) {
   if (softT) commit();
-  if (!from.length) return;
+  if (!from.length) return; hush();
   to.push(last); last = from.pop(); P = JSON.parse(last); P.updated = Date.now(); store(JSON.stringify(P));
   if (!P.files.some(f => f.id === fileId)) fileId = P.files[0].id;
   const lost = gid && (!group(gid) || group(gid).file !== fileId); if (lost) { gid = ''; sel = null; }
   if (openId && !node(openId)) closeEditor(); else if (openId) drawEditor();
   paint(); if (view === 'plan' && !openId && (gid || lost)) { buildPlan(); if (lost) home(); }
 }
-function setProject(p) { P = p; W.upgradeNames(P); last = ''; undo = []; redo = []; play = null; fileId = P.files[0].id; openId = null; gid = ''; sel = null; $('#editor').hidden = true; commit(); saveIdx(); home(); }
+function setProject(p) { P = p; W.upgradeNames(P); last = ''; undo = []; redo = []; play = null; fileId = P.files[0].id; openId = null; gid = ''; sel = null; clip = null; $('#editor').hidden = true; commit(); saveIdx(); home(); }
 addEventListener('pagehide', () => { if (softT) commit(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && softT) commit(); });
 
@@ -110,7 +111,7 @@ const fname = f => f.name || f.path.split('/').pop().replace(/\.wall$/i, '');
 function sheet(ttl, ...body) {
   const v = h('div.veil', { onclick: e => { if (e.target === v) close(); } }, h('div.sheet', { role: 'dialog', 'aria-label': ttl }, ttl && h('h3', null, ttl), ...body));
   const close = () => v.remove(); v.close = close;
-  $('#sheets').append(v); return v;
+  hush(); $('#sheets').append(v); return v;
 }
 function menu(ttl, items) {
   const s = sheet(ttl, items.filter(Boolean).map(i => h('button.it' + (i.danger ? '.danger' : ''), { onclick: () => { s.close(); i.fn(); } }, i.dot ? dot(i.dot) : i.icon ? icon(i.icon) : null, h('span', null, i.label, i.sub && h('small', null, i.sub)))));
@@ -169,7 +170,7 @@ function pickNode(ttl, ok, except) {
 }
 let stage, world, wires, bricks;
 /* Niveau affiché : '' pour le chapitre, sinon le groupe dans lequel on est entré. */
-let gid = '', sel = null; const cams = {};
+let gid = '', sel = null, clip = null; const cams = {};
 const group = id => W.groupOf(P, id), item = id => node(id) || group(id), rep = n => W.repOf(P, n, gid), hOf = o => W.itemHeight(P, o, planThr);
 const lvlOf = n => !openId && view === 'plan' && n.file === fileId && rep(n) ? gid : n.g || '';      // un nœud créé depuis le plan se pose au niveau affiché
 const inLvl = (o, lvl) => { if (lvl) o.g = lvl; return o; };
@@ -212,7 +213,7 @@ const followed = () => follow ? W.refNodes(P, follow) : [];
 function followFrom(x) { if (openId) { openId = null; $('#editor').hidden = true; if (softT) commit(); } follow = x; const ns = followed(); view = 'plan'; paint(true); if (ns.length) goTo(ns.find(n => n.file === fileId) || ns[0]); drawFollow(); }
 let followAt = null;
 function drawFollow() {
-  $('.fol')?.remove(); if (!follow || view !== 'plan') return;
+  $('.fol:not(.clip)')?.remove(); if (!follow || view !== 'plan') return;
   if (!refOk(follow)) { follow = null; return; }
   const ns = followed(), i = Math.max(0, ns.findIndex(n => n.id === followAt)), go = d => { const n = ns[(i + d + ns.length) % ns.length]; followAt = n.id; goTo(n); drawPlan(); };
   $('#view').append(h('div.fol', null, h('div.pill', null, h('span', null, refDot(follow), h('b', null, refName(follow)), h('span.dim', null, ns.length ? (i + 1) + ' / ' + ns.length : 'nulle part')),
@@ -257,9 +258,9 @@ function drawPlan() {
   ns.forEach(n => {
     const ms = n.lines ? [n] : W.members(P, n), e = n.lines ? cardEl(n, bad.has(n.id)) : groupEl(n, ms, ms.some(m => bad.has(m.id))), src = from.get(n.id);
     if (src) e.append(h('div.src', { 'data-src': src[0].id }, '← ' + title(src[0]) + (src.length > 1 ? ' +' + (src.length - 1) : '')));
-    if (sel && sel.has(n.id)) e.classList.add('sel');
+    if (sel && sel.has(n.id)) e.classList.add('sel'); if (clip && clip.cut && clip.ids.includes(n.id)) e.classList.add('cut');
     if (fol && !ms.some(m => fol.has(m.id))) e.classList.add('dim'); if (follow && n.id === followAt) e.classList.add('at'); world.append(e); });
-  drawFollow(); selBar();
+  drawFollow(); selBar(); clipBar();
   $('.empty')?.remove();
   if (!ns.length) $('#view').append(h('div.empty', null,
     h('h1', null, gid ? 'Groupe vide' : P.nodes.length ? 'Chapitre vide' : 'Commence ton histoire'),
@@ -436,7 +437,7 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 
 /* ---------- Créer, relier ---------- */
 const KINDS = [['next', 'Passage', 'Répliques, narration, actions, puis la suite', 'text'], ['mur', 'Derrière le mur', 'Ce qu\'on entend chez les voisins, en gris à la lecture', 'wave'], ['choix', 'Choix', 'Le joueur choisit, chaque option a sa branche', 'fork'], ['cond', 'Condition', 'La suite dépend d\'un jalon ou d\'une émotion', 'cond'], ['bulles', 'Bulles de pensée', 'Des pensées passent, certaines mènent ailleurs', 'bub']];
-const kinds = (ttl, fn, extra = []) => menu(ttl, [...KINDS.map(k => ({ label: k[1], sub: k[2], icon: k[3], fn: () => fn(k[0]) })), ...extra]);
+const kinds = (ttl, fn, extra = []) => menu(ttl, [...extra.filter(e => e && e.top), ...KINDS.map(k => ({ label: k[1], sub: k[2], icon: k[3], fn: () => fn(k[0]) })), ...extra.filter(e => !e || !e.top)]);
 function setExit(n, kind) {
   if (n.exit === kind) return;
   W.holders(n).forEach(o => { (o.also || []).forEach(x => W.addTo(n, 'par', x)); delete o.also; });      // les bruits branchés sur une sortie jouent pendant le nœud
@@ -457,7 +458,7 @@ function addNode(pos, kind, first) {
   if (first && !P.nodes.length) n.trig = { debut: true, lieu: '', si: '', once: true, prio: 0 };
   P.nodes.push(n); free(n); commit(); openEditor(n.id); return n;
 }
-const addMenu = (w, center) => kinds('Ajouter un nœud', k => addNode({ x: w.x - (center ? G.W / 2 : 20), y: w.y - 20 }, k, true), [W.peers(P, fileId, gid).length > 1 && { label: 'Créer un groupe', sub: 'Range une série de nœuds dans une seule carte', icon: 'box', fn: () => startSel() }]);
+const addMenu = (w, center) => kinds('Ajouter un nœud', k => addNode({ x: w.x - (center ? G.W / 2 : 20), y: w.y - 20 }, k, true), [clip && { top: 1, label: 'Coller ' + clip.name, icon: 'paste', fn: () => paste({ x: w.x - (center ? G.W / 2 : 20), y: w.y - 20 }) }, W.peers(P, fileId, gid).length > 1 && { label: 'Créer un groupe', sub: 'Range une série de nœuds dans une seule carte', icon: 'box', fn: () => startSel() }]);
 function createFrom(n, key, kind, pos, before) {
   const wall = kind === 'mur'; if (wall) kind = 'next';
   const old = before ? (key === 'main' ? n.to : n.branches.find(b => b.id === key).to) : null;
@@ -512,14 +513,15 @@ function portMenu(n, key, wire) {
   const q = W.ports(n).find(x => x.key === key); if (!q) return;
   const to = q.to, linked = to && to[0] !== '@' && to[0] !== '#', bub = n.exit === 'bulles' && q.b;
   const all = twins(n, key), set = v => () => { all.forEach(q => W.setPort(q.n, q.key, v)); commit(); if (openId) drawEditor(); };
+  const put = canPasteOn(n) && { top: 1, label: (linked ? 'Insérer ' : 'Coller ') + clip.name, sub: clip.cut ? 'Son ancien emplacement se recolle' : null, icon: 'paste', fn: () => pasteOn(n, key) };
   const ttl = all.length > 1 ? 'Suite de ' + all.length + ' fils' : q.b ? '« ' + (q.b.text || q.b.cond || 'Sinon') + ' »' : 'La suite';
   if (linked) return menu(ttl, [
-    { label: 'Ouvrir « ' + nameOf(to) + ' »', icon: 'pen', fn: () => openEditor(to) },
+    { label: 'Ouvrir « ' + nameOf(to) + ' »', icon: 'pen', fn: () => openEditor(to) }, put,
     ...KINDS.map(k => ({ label: 'Insérer : ' + k[1].toLowerCase(), icon: k[3], fn: () => createFrom(n, key, k[0], null, true) })),
     { label: 'Ajouter un bruit en même temps', sub: 'Joue en parallèle de cette suite', icon: 'wave', fn: () => addNoise(n, key) },
     { label: 'Relier ailleurs', icon: 'link', fn: () => pickNode('Relier à', m => set(m.id)()) },
     { label: 'Couper le lien', icon: 'cut', fn: set(null) }]);
-  kinds(ttl, k => createFrom(n, key, k), [
+  kinds(ttl, k => createFrom(n, key, k), [put,
     { label: 'Relier à un nœud existant', icon: 'link', fn: () => pickNode('Relier à', m => { connect(n, key, m.id); if (openId) drawEditor(); }) },
     bub && { label: 'La bulle revient', sub: 'Ses effets s\'appliquent, puis les bulles reprennent', icon: 'loop', fn: set(null) },
     bub && { label: 'Termine les bulles', sub: 'L\'histoire continue après les bulles', icon: 'go', fn: set('@suite') },
@@ -535,6 +537,7 @@ function groupMenu(g, inside) {
     !inside && { label: 'Entrer dans le groupe', sub: 'Ou touche la carte deux fois', icon: 'box', fn: () => enter(g.id) },
     first && { label: 'Lire à partir d\'ici', icon: 'play', fn: () => startPlay(first.id) },
     { label: 'Renommer', icon: 'pen', fn: () => ask('Nom du groupe', g.name, v => { g.name = v; commit(); if (gid) buildPlan(); else drawPlan(); }) },
+    ...(inside ? [] : clipMenu([g.id])),
     !inside && { label: 'Grouper avec d\'autres', icon: 'plus', fn: () => startSel(g.id) },
     !inside && out && { label: 'Sortir de « ' + group(out).name + ' »', icon: 'back', fn: () => { W.moveOut(P, g); commit(); undoToast('Groupe sorti'); } },
     { label: 'Dégrouper', sub: 'Les nœuds reviennent ' + (out ? 'dans « ' + group(out).name + ' »' : 'dans le chapitre'), icon: 'cut', fn: () => { if (gid === g.id) setLevel(out); const at = { x: g.x, y: g.y }; W.dissolve(P, g); commit(); buildPlan(); if (inside) { cam.x = 24 - at.x * cam.z; cam.y = 96 - at.y * cam.z; applyCam(); } undoToast('Groupe défait'); } },
@@ -562,8 +565,41 @@ function selBar() {
   $('#view').append(h('div.selbar', null,
     h('div', null, h('b', null, n ? n + (n > 1 ? ' choisis' : ' choisi') : 'Créer un groupe'), h('button', { onclick: () => { sel = null; drawPlan(); }, 'aria-label': 'Annuler la sélection' }, icon('x'))),
     h('p.dim', null, !n ? 'Touche le premier nœud de la série.' : n === 1 ? 'Touche maintenant le dernier : tout ce qui les relie sera pris.' : 'Touche un nœud pour l\'ajouter ou l\'enlever. Les bruits branchés suivent.'),
-    n > 0 && h('div', null, h('button.btn.alt', { onclick: () => { [...sel].forEach(id => reach(id).forEach(x => sel.add(x))); drawPlan(); } }, 'Toute la suite'), n > 1 && h('button.btn', { onclick: () => ask('Nom du groupe', '', closeGroup, { ph: 'La dispute', btn: 'Grouper' }) }, icon('box'), 'Grouper'))));
+    n > 0 && h('div', null, h('button.btn.alt', { onclick: () => { [...sel].forEach(id => reach(id).forEach(x => sel.add(x))); drawPlan(); } }, 'Toute la suite'), h('button.btn.alt.ic', { onclick: () => take([...sel], true), 'aria-label': 'Couper' }, icon('cut')), h('button.btn.alt.ic', { onclick: () => take([...sel], false), 'aria-label': 'Copier' }, icon('copy'))),
+    n > 1 && h('div', null, h('button.btn', { onclick: () => ask('Nom du groupe', '', closeGroup, { ph: 'La dispute', btn: 'Grouper' }) }, icon('box'), 'Grouper'))));
 }
+/* Couper, copier, coller. Rien ne bouge avant « Coller » : couper ne fait que marquer. */
+function take(ids, cut) {
+  const os = W.withNoises(P, fileId, gid, ids); if (!os.length) return; const one = item(ids[0]);
+  clip = { cut, ids: os.map(o => o.id), data: cut ? null : W.copyOf(P, os), name: ids.length > 1 ? ids.length + ' éléments' : '« ' + (one.lines ? one.title || snippet(one) || title(one) : one.name) + ' »' };
+  sel = null; drawPlan();
+}
+const cutItems = () => clip && clip.cut ? clip.ids.map(item).filter(Boolean) : [];
+function clipBar() {
+  $('.clip')?.remove(); if (clip && clip.cut && !cutItems().length) clip = null; if (!clip || sel || view !== 'plan') return;
+  $('#view').append(h('div.fol.clip' + (follow ? '.low' : ''), null, h('div.pill', null, h('span', null, icon(clip.cut ? 'cut' : 'copy'), h('b', null, clip.name)),
+    h('button.go', { onclick: () => { const r = stage.getBoundingClientRect(), w = toWorld(r.width / 2, r.height / 2); paste({ x: w.x - G.W / 2, y: w.y - 40 }); } }, 'Coller ici'),
+    h('button', { onclick: () => { clip = null; drawPlan(); }, 'aria-label': 'Abandonner' }, icon('x')))));
+}
+const pasted = os => { const cut = clip.cut; if (cut) clip = null; commit(); drawPlan(); const o = os[0], r = stage.getBoundingClientRect(), x = o.x * cam.z + cam.x, y = o.y * cam.z + cam.y; if (x < 0 || y < 60 || x > r.width - 120 || y > r.height - 120) goTo(o); undoToast(cut ? 'Déplacé' : 'Collé'); };
+/** Colle dans le vide : un nœud coupé change de place et garde ses liens. */
+function paste(at) {
+  if (!clip) return; let os = cutItems();
+  if (!clip.cut) os = W.pasteCopy(P, clip.data, fileId, gid, at.x, at.y); else if (!W.moveTo(P, os, fileId, gid, at.x, at.y)) return toast('Un groupe ne peut pas aller dans lui-même');
+  pasted(os);
+}
+/** Peut-on coller sur ce fil ? Il faut une seule suite, et que le fil ne parte pas de ce qui est coupé. */
+const canPasteOn = n => { if (!clip || openId || view !== 'plan') return false; if (!clip.cut) return true; const os = cutItems(), ns = W.contents(P, os).nodes; return os.length > 0 && !ns.includes(n) && W.outsOf(ns).length < 2 && !W.contents(P, os).groups.some(g => g.id === gid); };
+/** Colle sur un fil : l'ancien endroit se recolle, le nœud s'insère dans le nouveau. */
+function pasteOn(n, key) {
+  const all = twins(n, key), pt = portPoint(n, key); let os = cutItems(), ns;
+  if (clip.cut) { ns = W.contents(P, os).nodes; W.unhook(P, ns); W.moveTo(P, os, fileId, gid, 1e6, 0); } else { os = W.pasteCopy(P, clip.data, fileId, gid, 1e6, 0); ns = W.contents(P, os).nodes; }
+  const old = W.holder(n, key).to, t = node(old), T = t && t.file === fileId && rep(t), first = W.entryOf(P, ns), wide = Math.max(...os.map(o => o.x)) - Math.min(...os.map(o => o.x)) + G.W;
+  if (old) W.hookEnds(P, ns, old); all.forEach(q => W.setPort(q.n, q.key, first.id));
+  if (T && T.x > pt.x - G.W) { const need = pt.x + wide + 220 - T.x; if (need > 0) W.peers(P, fileId, gid).forEach(o => { if (!os.includes(o) && o.x > T.x - 1) o.x += need; }); }
+  W.moveTo(P, os, fileId, gid, pt.x + 110, pt.y - G.HEAD / 2); pasted(os);
+}
+const clipMenu = ids => [{ label: 'Couper', sub: 'Pour le coller ailleurs, dans un groupe ou hors d\'un groupe', icon: 'cut', fn: () => take(ids, true) }, { label: 'Copier', icon: 'copy', fn: () => take(ids, false) }];
 function closeGroup(name) {
   const g = W.makeGroup(P, fileId, gid, [...sel], name); sel = null; if (!g) return drawPlan();
   commit(); drawPlan(); goTo(g); undoToast('Groupe créé');
@@ -639,11 +675,12 @@ function nodeMenu(n, plan) {
     { label: 'Lire à partir d\'ici', icon: 'play', fn: () => { if (openId) closeEditor(); startPlay(n.id); } },
     { label: n.wall ? 'Remettre en passage normal' : 'Passer derrière le mur', sub: n.wall ? null : 'Autre couleur sur le plan, texte en gris à la lecture', icon: 'wave', fn: () => { if (n.wall) { delete n.wall; W.unpar(P, n.id); } else n.wall = true; commit(); if (openId) drawEditor(); else drawPlan(); } },
     n.lines.filter(W.isPhrase).length > 1 && { label: 'Un nœud par phrase', sub: 'Sépare ce nœud en ' + n.lines.filter(W.isPhrase).length, icon: 'cut', fn: () => { if (openId) closeEditor(); const made = W.splitPhrases(P, n), k = made.length; W.peers(P, n.file, n.g || '').forEach(m => { if (m.x > n.x + 40 && !made.includes(m)) m.x += k * (G.W + 110); }); commit(); drawPlan(); undoToast('Séparé en ' + (k + 1) + ' nœuds'); } },
-    plan && W.peers(P, n.file, gid).length > 1 && { label: 'Grouper à partir d\'ici', sub: 'Tu choisis ensuite le dernier nœud', icon: 'box', fn: () => startSel(n.id) },
+    plan && W.peers(P, n.file, gid).length > 1 && { label: 'Grouper à partir d\'ici', sub: 'Tu peux aussi couper ou copier la série', icon: 'box', fn: () => startSel(n.id) },
     plan && W.peers(P, n.file, gid).some(o => !o.lines) && { label: 'Mettre dans un groupe', sub: 'Ou fais-le glisser dessus', icon: 'go', fn: () => menu('Quel groupe ?', W.peers(P, n.file, gid).filter(o => !o.lines).map(g => ({ label: g.name, icon: 'box', fn: () => { W.moveInto(P, n, g.id); commit(); undoToast('Rangé dans « ' + g.name + ' »'); } }))) },
     plan && gid && { label: 'Sortir du groupe', icon: 'back', fn: () => { W.moveOut(P, n); commit(); drawPlan(); undoToast('Nœud sorti du groupe'); } },
     { label: 'Voir le code .wall', icon: 'text', fn: () => code(n.label, W.writeNode(P, n)) },
-    { label: 'Dupliquer', icon: 'copy', fn: () => { const m = JSON.parse(JSON.stringify(n)); m.id = W.uid(); m.x += 30; m.y += W.nodeHeight(n) + 30; m.trig = null; m.auto = true; m.pre = ''; m.title = n.title ? n.title + ' (copie)' : ''; const fresh = ls => ls.forEach(l => { l.id = W.uid(); }); fresh(m.lines); m.branches.forEach(b => { b.id = W.uid(); fresh(b.lines); }); m.label = W.autoLabel(P, m); P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); } },
+    ...(plan ? clipMenu([n.id]) : []),
+    { label: 'Dupliquer', sub: 'Juste à côté, avec ses liens', icon: 'plus', fn: () => { const m = JSON.parse(JSON.stringify(n)); m.id = W.uid(); m.x += 30; m.y += W.nodeHeight(n) + 30; m.trig = null; m.auto = true; m.pre = ''; m.title = n.title ? n.title + ' (copie)' : ''; const fresh = ls => ls.forEach(l => { l.id = W.uid(); }); fresh(m.lines); m.branches.forEach(b => { b.id = W.uid(); fresh(b.lines); }); m.label = W.autoLabel(P, m); P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); } },
     P.files.length > 1 && { label: 'Déplacer dans un autre chapitre', icon: 'go', fn: () => menu('Vers quel chapitre ?', P.files.filter(f => f.id !== n.file).map(f => ({ label: fname(f), icon: 'text', fn: () => { delete n.g; n.file = f.id; fileId = f.id; gid = ''; if (n.auto) W.renameLabel(P, n, W.autoLabel(P, n)); free(n); commit(); if (openId) drawEditor(); else { buildPlan(); goTo(n); } } }))) },
     { label: 'Supprimer ce nœud', icon: 'trash', danger: true, fn: () => dropNode(n) }]);
 }

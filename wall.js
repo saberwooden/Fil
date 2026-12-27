@@ -696,9 +696,9 @@ function exits(p, g, thr) {
   return out;
 }
 const itemHeight = (p, o, thr) => o.lines ? nodeHeight(o) : G.HEAD + GBODY + exits(p, o, thr || threads(p)).length * G.ROW + 4;
-/** Par où on entre dans un groupe. */
+/** Par où on entre dans un groupe, ou dans une liste de nœuds. */
 function entryOf(p, g) {
-  const ms = members(p, g), set = new Set(ms.map(n => n.id)), from = inn => { const s = new Set(); p.nodes.forEach(n => { if (set.has(n.id) === inn) [...ports(n).map(q => q.to), ...noisesOf(n)].forEach(x => { if (x !== n.id) s.add(x); }); }); return s; };
+  const ms = Array.isArray(g) ? g : members(p, g), set = new Set(ms.map(n => n.id)), from = inn => { const s = new Set(); p.nodes.forEach(n => { if (set.has(n.id) === inn) [...ports(n).map(q => q.to), ...noisesOf(n)].forEach(x => { if (x !== n.id) s.add(x); }); }); return s; };
   const a = from(false), b = from(true); return ms.find(n => n.trig && n.trig.debut) || ms.find(n => a.has(n.id)) || ms.find(n => !b.has(n.id)) || ms[0] || null;
 }
 /** Un niveau sous forme de nœuds simples, groupes compris, avec des liens ramenés à ce niveau. */
@@ -719,11 +719,50 @@ function settle(p, o) {
   const thr = threads(p), ps = peers(p, o.file, upOf(o)).filter(m => m !== o).map(m => ({ m, h: itemHeight(p, m, thr) })), h = itemHeight(p, o, thr);
   for (let k = 0; k < 80; k++) { const t = ps.find(({ m, h: mh }) => m.x < o.x + G.W + 20 && m.x + G.W + 20 > o.x && m.y < o.y + h + 20 && m.y + mh + 20 > o.y); if (!t) return; o.y = t.m.y + t.h + 30; }
 }
-/** Ferme une série dans un groupe. Les bruits lancés seulement par elle la suivent. */
-function makeGroup(p, fileId, lvl, ids, name) {
+/** Les éléments choisis d'un niveau, plus les bruits lancés seulement par eux. */
+function withNoises(p, fileId, lvl, ids) {
   const { items, thr } = level(p, fileId, lvl), set = new Set(ids), kids = i => [...ports(i).map(q => q.to), ...noisesOf(i)];
   for (let go = true; go;) { go = false; items.forEach(i => { if (set.has(i.id) || !thr.has(i.id)) return; const by = items.filter(o => o !== i && kids(o).includes(i.id)); if (by.length && by.every(o => set.has(o.id))) { set.add(i.id); go = true; } }); }
-  const inn = items.filter(i => set.has(i.id)).map(i => i.src); if (!inn.length) return null;
+  return items.filter(i => set.has(i.id)).map(i => i.src);
+}
+/** Tout ce que contiennent des éléments : leurs nœuds et les groupes, imbriqués compris. */
+function contents(p, os) { const inn = o => os.includes(o) || os.some(g => !g.lines && isIn(p, o, g.id)); return { nodes: p.nodes.filter(inn), groups: (p.groups || []).filter(inn) }; }
+/** Pose des éléments à un niveau, coin haut gauche en x, y ; ils gardent leur disposition. Faux si c'est impossible. */
+function moveTo(p, os, fileId, lvl, x, y) {
+  const c = contents(p, os), t = lvl && groupOf(p, lvl); if (t && c.groups.includes(t)) return false;
+  const x0 = Math.min(...os.map(o => o.x)), y0 = Math.min(...os.map(o => o.y));
+  c.groups.forEach(g => { g.file = fileId; });
+  c.nodes.forEach(n => { if (n.file === fileId) return; n.file = fileId; if (n.auto) renameLabel(p, n, autoLabel(p, n)); });
+  os.forEach(o => { setUp(o, lvl); o.x = Math.round(o.x - x0 + x); o.y = Math.round(o.y - y0 + y); });
+  [...os].sort((a, b) => a.x - b.x || a.y - b.y).forEach(o => settle(p, o)); return true;
+}
+/** Copie détachée : les liens internes restent, ceux qui sortent sont à écrire. */
+const copyOf = (p, os) => JSON.parse(JSON.stringify({ ...contents(p, os), roots: os.map(o => o.id) }));
+function pasteCopy(p, data, fileId, lvl, x, y) {
+  const d = JSON.parse(JSON.stringify(data)), ids = new Map([...d.nodes, ...d.groups].map(o => [o.id, uid()])), roots = [];
+  d.groups.forEach(g => { g.id = ids.get(g.id); if (g.up) g.up = ids.get(g.up); g.file = fileId; });
+  d.nodes.forEach(n => { n.id = ids.get(n.id); if (n.g) n.g = ids.get(n.g); n.file = fileId; n.trig = null; n.pre = ''; n.auto = true; eachLines(n, ls => ls.forEach(l => { l.id = uid(); })); n.branches.forEach(b => { b.id = uid(); }); });
+  mapRefs({ nodes: d.nodes }, to => to && to[0] !== '@' && to[0] !== '#' ? ids.get(to) || null : to);
+  d.nodes.forEach(n => { n.label = ''; n.label = autoLabel(p, n); p.nodes.push(n); }); if (d.groups.length) p.groups = [...(p.groups || []), ...d.groups];
+  const all = [...d.nodes, ...d.groups]; data.roots.forEach(k => { const o = all.find(z => z.id === ids.get(k)); if (o) { setUp(o, ''); roots.push(o); } });
+  moveTo(p, roots, fileId, lvl, x, y); return roots;
+}
+/** Destinations extérieures d'un ensemble de nœuds. */
+const outsOf = ns => { const set = new Set(ns.map(n => n.id)); return [...new Set(ns.flatMap(n => ports(n).map(q => q.to)).filter(to => isRef(to) && !set.has(to)))]; };
+/** Détache une série du fil : ce qui y menait va directement à sa suite. */
+function unhook(p, ns) {
+  const set = new Set(ns.map(n => n.id)), next = outsOf(ns)[0] || null, wall = next && (p.nodes.find(n => n.id === next) || {}).wall;
+  p.nodes.forEach(m => {
+    if (set.has(m.id)) return; const list = (o, k) => { if (o[k]) { o[k] = [...new Set(o[k].map(x => set.has(x) ? (wall ? next : null) : x).filter(Boolean))]; if (!o[k].length) delete o[k]; } };
+    list(m, 'par'); holders(m).forEach(h => { list(h, 'also'); if (set.has(h.to)) h.to = next; });
+  });
+  ns.forEach(n => ports(n).forEach(q => { if (q.to === next) holder(n, q.key).to = null; }));
+}
+/** Par où entre-t-on dans une série de nœuds, et ses fils restés ouverts vers `to`. */
+function hookEnds(p, ns, to) { const thr = threads(p); ns.forEach(n => { ports(n).forEach(q => { if (!q.to && !(q.b && n.exit === 'bulles') && (!thr.has(n.id) || !ns.some(m => !thr.has(m.id)))) holder(n, q.key).to = to; }); }); }
+/** Ferme une série dans un groupe. Les bruits lancés seulement par elle la suivent. */
+function makeGroup(p, fileId, lvl, ids, name) {
+  const inn = withNoises(p, fileId, lvl, ids); if (!inn.length) return null;
   const x0 = Math.min(...inn.map(o => o.x)), y0 = Math.min(...inn.map(o => o.y)), x1 = Math.max(...inn.map(o => o.x)), lead = inn.find(o => o.x === x0);
   const g = { id: 'g' + uid().slice(1), file: fileId, name, x: x0, y: lead.y }; if (lvl) g.up = lvl;
   const rest = peers(p, fileId, lvl).filter(o => !inn.includes(o) && o.x > x1).sort((a, b) => a.x - b.x || a.y - b.y);
@@ -977,6 +1016,6 @@ function check(p) {
   return out;
 }
 
-root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, TINTS, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, renumber, renameFile, upgradeNames, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS, holder, holders, addTo, dropFrom, noisesOf, threads, unpar, lineRows, splitPhrases, isPhrase, groupOf, upOf, repOf, isIn, members, peers, exits, itemHeight, entryOf, level, settle, makeGroup, dissolve, moveInto, moveOut, pruneGroups, STEP, GBODY };
+root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, TINTS, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, renumber, renameFile, upgradeNames, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS, holder, holders, addTo, dropFrom, noisesOf, threads, unpar, lineRows, splitPhrases, isPhrase, groupOf, upOf, repOf, isIn, members, peers, exits, itemHeight, entryOf, level, settle, makeGroup, dissolve, moveInto, moveOut, pruneGroups, withNoises, contents, moveTo, copyOf, pasteCopy, outsOf, unhook, hookEnds, STEP, GBODY };
 if (typeof module !== 'undefined') module.exports = root.Wall;
 })(typeof window !== 'undefined' ? window : globalThis);
