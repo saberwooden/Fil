@@ -142,20 +142,46 @@ function begin(play) {
   Object.assign(play, { S, log: [], it: run(play.id, S), wait: null, over: false });
   flow(play);
   for (let k = 0; k < play.inputs.length; k++) {
-    if (!play.wait || !play.wait.opts[play.inputs[k]]) { play.inputs.length = k; break; }   // l'histoire a changé depuis
-    choose(play, play.inputs[k]);
+    const [i, n] = [].concat(play.inputs[k]);      // option choisie, nombre de bruits entendus avant
+    if (!play.wait || !play.wait.opts[i]) { play.inputs.length = k; break; }   // l'histoire a changé depuis
+    while (play.live < n && step(play));
+    choose(play, i);
   }
+}
+const seen = k => k === 'say' || k === 'tel' || k === 'act' || k === 'son';
+/** Fait entendre une phrase d'un bruit ; faux quand il est fini. */
+function beat(play, t) {
+  const S = play.S;
+  for (let i = 0; i < 200; i++) { const x = t.it.next(); if (x.done) { S.threads = S.threads.filter(o => o !== t); return false; } play.log.push({ ...x.value, w: true, par: true }); if (seen(x.value.k)) return true; }
+  return false;
+}
+/** Pendant un choix : la phrase suivante, chaque bruit à son tour ; faux quand il n'y a plus rien à entendre. */
+function step(play) {
+  const S = play.S;
+  while (S.threads.length) { const t = S.threads[0]; if (beat(play, t)) { S.threads.push(S.threads.shift()); play.live++; return true; } if (S.threads[0] === t) S.threads.shift(); }
+  return false;
 }
 /** Déroule tout le récit jusqu'au prochain choix, ou jusqu'à la fin. */
 function flow(play, input) {
-  const S = play.S, seen = k => k === 'say' || k === 'tel' || k === 'act' || k === 'son';
-  /* Fait entendre une phrase d'un bruit ; faux quand il est fini. */
-  const beat = t => { for (let i = 0; i < 200; i++) { const x = t.it.next(); if (x.done) { S.threads = S.threads.filter(o => o !== t); return false; } play.log.push({ ...x.value, w: true, par: true }); if (seen(x.value.k)) return true; } return false; };
-  const pump = () => [...S.threads].forEach(beat), drain = f => { for (let i = 0; i < 400; i++) { const ts = S.threads.filter(f); if (!ts.length) return; ts.forEach(beat); } };
-  let r = play.it.next(input);
-  while (!r.done && r.value.k !== 'choice') { play.log.push({ ...r.value, w: S.wall }); if (seen(r.value.k)) pump(); r = play.it.next(); }
-  if (r.done) drain(() => true); else { drain(t => t.at === S.at); pump(); }          // devant un choix, ses propres bruits se jouent en entier
-  play.over = !!r.done; play.wait = r.done ? null : r.value;
+  const S = play.S, pump = () => [...S.threads].forEach(t => beat(play, t));
+  let r = play.it.next(input), mark = play.log.length;
+  while (!r.done && r.value.k !== 'choice') { play.log.push({ ...r.value, w: S.wall }); mark = play.log.length; if (seen(r.value.k)) pump(); r = play.it.next(); }
+  if (r.done) for (let i = 0; i < 400 && S.threads.length; i++) pump();      // à la fin, les bruits en cours se terminent
+  play.over = !!r.done; play.wait = r.done ? null : r.value; play.mark = mark; play.live = 0;
+  if (!r.done && play.log.length === mark) step(play);      // devant un choix, ils continuent en direct (voir scene)
+}
+/** Choix du lecteur. Les bruits pas encore entendus continuent dans la suite du récit. */
+function pickOpt(play, i) { play.inputs.push(play.live ? [i, play.live] : i); choose(play, i); }
+/** Récit avant le choix, puis bande des bruits en direct : hauteur fixe, pour que les options ne bougent pas sous le doigt. */
+function scene(play, details) {
+  const s = story(play.wait ? play.log.slice(0, play.mark) : play.log, details); s.live = null;
+  if (!play.wait || play.log.length === play.mark) return s;
+  const S = play.S, box = h('div'), el = s.live = h('div.log.live', { role: 'log', 'aria-label': 'Derrière le mur', onclick: () => next() }, box); let T = 0;
+  const draw = () => { box.replaceChildren(...story(play.log.slice(play.mark), details).ps.filter(Boolean)); el.scrollTop = el.scrollHeight; };
+  const on = () => { const r = el.getBoundingClientRect(); return !document.hidden && r.height && r.top < innerHeight - 40 && r.bottom > 0; };
+  const arm = () => { clearTimeout(T); T = setTimeout(() => { if (!el.isConnected || play.S !== S) return; on() ? next() : arm(); }, Math.min(4200, 1100 + 38 * (play.log[play.log.length - 1].text || '').length)); };
+  const next = () => { clearTimeout(T); if (el.isConnected && play.S === S && play.wait && step(play)) { draw(); arm(); } };
+  draw(); arm(); requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; }); return s;
 }
 function choose(play, i) { play.log.push({ k: 'pick', text: play.wait.opts[i].text, tint: play.wait.opts[i].tint }); flow(play, i); }
 /** Le récit en éléments affichables ; `pick` est le dernier choix fait. */
@@ -178,7 +204,7 @@ function story(log, details) {
   }
   return { ps, pick };
 }
-return { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, story };
+return { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, pickOpt, scene, story };
 };
 
 /* ---------- Partage en lecture ---------- */

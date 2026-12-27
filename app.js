@@ -2,7 +2,7 @@
 {
 'use strict';
 const W = window.Wall, G = W.G, NS = 'http://www.w3.org/2000/svg';
-const { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, story } = window.Lecteur(() => P);
+const { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, pickOpt, scene } = window.Lecteur(() => P);
 const $ = (s, r = document) => r.querySelector(s);
 const inClaude = !!window.claude || /claudeusercontent|claude\.ai/.test(location.hostname);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -895,17 +895,17 @@ function drawPlay(stay) {
   if (!play) return $('#view').replaceChildren(readHome());
   try { localStorage.setItem(readKey(), JSON.stringify({ id: play.id, inputs: play.inputs })); } catch (e) {}
   const old = $('.read'), y = old ? old.scrollTop : 0;
-  const { ps, pick } = story(play.log, details);
+  const { ps, pick, live } = scene(play, details);
   const back = () => { play.inputs.pop(); replay(); }, again = () => { play.inputs = []; replay(); };
   const w = play.wait, todo = play.S.todo;
   const end = w ? h('div.choices', null, w.bub && h('div.dim.sm', { style: 'padding-bottom:8px' }, 'Pensées'),
-      w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : '') + (o.tint ? '.t-' + o.tint : ''), { onclick: () => { play.inputs.push(i); choose(play, i); drawPlay(); } }, h('span', null, inked(o.text)))))
+      w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : '') + (o.tint ? '.t-' + o.tint : ''), { onclick: () => { pickOpt(play, i); drawPlay(); } }, h('span', null, inked(o.text)))))
     : h('div.choices.stack', null, h('p.endw', null, todo ? 'La suite est à écrire' : 'Fin'),
       todo && h('button.btn', { onclick: () => openEditor(play.S.at) }, icon('pen'), 'Écrire la suite'),
       play.inputs.length > 0 && h('button.btn' + (todo ? '.alt' : ''), { onclick: back }, 'Changer le dernier choix'),
       h('button.btn.alt', { onclick: again }, 'Relire depuis le début'));
   const btn = (i, t, fn, off) => h('button', { onclick: fn, 'aria-label': t, disabled: off }, icon(i));
-  const pg = h('div.page.read', null, h('div.log', null, ps), end);
+  const pg = h('div.page.read', null, h('div.log', null, ps), live, end);
   $('#view').replaceChildren(h('div.rbar', null,
     btn('x', 'Quitter la lecture', () => { play = null; drawPlay(); }), h('span', null, title(node(play.S.at))),
     btn('undo', 'Revenir au choix précédent', back, !play.inputs.length),
