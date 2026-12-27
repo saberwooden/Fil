@@ -92,14 +92,28 @@ function* run(id, S) {
       else if (l.t !== 'note') yield { k: 'fx', text: lineText(l) };
     }
   }
+  /* Bruits en parallèle : chacun avance d'une phrase à chaque phrase du récit (voir flow). */
+  const launch = (list, at) => (list || []).forEach(x => { if (node(x) && S.threads.length < 12 && (at || !S.heard.has(x))) S.threads.push({ it: noise(x), at }); });
+  function* noise(id) {
+    const seen = new Set(); let c = id;
+    while (true) {
+      const n = node(c); if (!n || !n.wall || seen.has(c)) return;
+      seen.add(c); S.heard.add(c); S.f['vu.' + n.label] = true; launch(n.par, null);
+      yield* lines(n.lines.filter(l => l.t !== 'call'));
+      let q = n;
+      if (n.exit === 'cond') { q = n.branches.find(x => x.sinon || val(x.cond, false)); if (!q) return; yield* lines(q.lines.filter(l => l.t !== 'call')); }
+      else if (n.exit !== 'next') return;
+      launch(q.also, null); c = q.to;
+    }
+  }
   while (true) {
     const n = node(cur); if (!n) { S.todo = true; return 'fin'; }
     if (++guard > 500) { yield { k: 'fx', text: 'Boucle sans fin entre des nœuds : test arrêté.' }; return 'fin'; }
-    S.f['vu.' + n.label] = true; S.at = n.id; S.wall = !!n.wall;
+    S.f['vu.' + n.label] = true; S.at = n.id; S.wall = !!n.wall; launch(n.par, n.id);
     if ((yield* lines(n.lines)) === 'fin') return 'fin';
-    let to;
+    let to, way = n;
     if (n.exit === 'next') to = n.to;
-    else if (n.exit === 'cond') { const b = n.branches.find(x => x.sinon || val(x.cond, false)); if (!b) return 'fin'; if ((yield* lines(b.lines)) === 'fin') return 'fin'; to = b.to; }
+    else if (n.exit === 'cond') { const b = n.branches.find(x => x.sinon || val(x.cond, false)); if (!b) return 'fin'; if ((yield* lines(b.lines)) === 'fin') return 'fin'; to = b.to; way = b; }
     else {
       to = undefined; const seen = new Set();
       while (to === undefined) {
@@ -113,9 +127,10 @@ function* run(id, S) {
         seen.add(b);
         if ((yield* lines(b.lines)) === 'fin') return 'fin';
         if (n.exit === 'bulles' && !b.to) continue;
-        to = b.to === '@suite' ? n.to : b.to;
+        to = b.to === '@suite' ? n.to : b.to; if (b.to !== '@suite') way = b;
       }
     }
+    launch(way.also, null);
     if (to === '@retour') return 'retour';
     if (to === '@fin') return 'fin';
     cur = to;
@@ -123,7 +138,7 @@ function* run(id, S) {
 }
 /** Prépare une lecture ({ id, inputs }) et rejoue les choix déjà faits. */
 function begin(play) {
-  const S = { f: {}, ax: Object.fromEntries(Object.keys(W.AXES).map(k => [k, 0])), lieu: '', at: play.id };
+  const S = { f: {}, ax: Object.fromEntries(Object.keys(W.AXES).map(k => [k, 0])), lieu: '', at: play.id, threads: [], heard: new Set() };
   Object.assign(play, { S, log: [], it: run(play.id, S), wait: null, over: false });
   flow(play);
   for (let k = 0; k < play.inputs.length; k++) {
@@ -133,8 +148,13 @@ function begin(play) {
 }
 /** Déroule tout le récit jusqu'au prochain choix, ou jusqu'à la fin. */
 function flow(play, input) {
+  const S = play.S, seen = k => k === 'say' || k === 'tel' || k === 'act' || k === 'son';
+  /* Fait entendre une phrase d'un bruit ; faux quand il est fini. */
+  const beat = t => { for (let i = 0; i < 200; i++) { const x = t.it.next(); if (x.done) { S.threads = S.threads.filter(o => o !== t); return false; } play.log.push({ ...x.value, w: true, par: true }); if (seen(x.value.k)) return true; } return false; };
+  const pump = () => [...S.threads].forEach(beat), drain = f => { for (let i = 0; i < 400; i++) { const ts = S.threads.filter(f); if (!ts.length) return; ts.forEach(beat); } };
   let r = play.it.next(input);
-  while (!r.done && r.value.k !== 'choice') { play.log.push({ ...r.value, w: play.S.wall }); r = play.it.next(); }
+  while (!r.done && r.value.k !== 'choice') { play.log.push({ ...r.value, w: S.wall }); if (seen(r.value.k)) pump(); r = play.it.next(); }
+  if (r.done) drain(() => true); else { drain(t => t.at === S.at); pump(); }          // devant un choix, ses propres bruits se jouent en entier
   play.over = !!r.done; play.wait = r.done ? null : r.value;
 }
 function choose(play, i) { play.log.push({ k: 'pick', text: play.wait.opts[i].text, tint: play.wait.opts[i].tint }); flow(play, i); }
@@ -142,10 +162,10 @@ function choose(play, i) { play.log.push({ k: 'pick', text: play.wait.opts[i].te
 function story(log, details) {
   const name = id => (chr(id) || { name: id }).name, col = id => dot(colorOf((chr(id) || {}).color));
   let who = null, pick = null;
-  let wall = false;
+  let wall = false, par = false;
   const ps = log.map(e => {
-    if (!e.w !== !wall) { who = null; wall = !!e.w; }
-    const same = who; who = null; const el = line(e, same); if (el && e.k !== 'pick' && (e.w || e.k === 'son')) el.classList.add('mur'); return el;
+    if (!e.w !== !wall || !e.par !== !par) { who = null; wall = !!e.w; par = !!e.par; }
+    const same = who; who = null; const el = line(e, same); if (el && e.k !== 'pick' && (e.w || e.k === 'son')) el.classList.add('mur'); if (el && e.par) el.classList.add('par'); return el;
   });
   function line(e, same) {
     if (e.k === 'say') { who = e.who || null; return h('p.story', null, e.who && same !== e.who && h('span.sp', null, col(e.who), nameEl(e.who), details && e.expr && h('span.dim', { style: 'font-weight:500' }, e.expr.replace(/_/g, ' '))), rich(e.text, e.tags)); }
@@ -184,8 +204,10 @@ function readable(P, start) {
     const n = by.get(todo.shift()), m = { id: ids.get(n.id), label: n.label, title: n.title || undefined, wall: n.wall || undefined, lines: lines(n.lines), exit: n.exit };
     if (n.exit === 'next' || n.exit === 'bulles') m.to = ref(n.to);
     if (n.exit === 'bulles') m.dur = n.dur;
+    const list = a => { const x = (a || []).map(ref).filter(Boolean); return x.length ? x : undefined; };
+    m.par = list(n.par); if (n.exit === 'next' || n.exit === 'bulles') m.also = list(n.also);
     if (n.exit !== 'next') n.branches.forEach(link);
-    if (n.exit !== 'next') m.branches = n.branches.map(b => ({ text: b.text || undefined, cond: b.cond || undefined, sinon: b.sinon || undefined, color: n.exit === 'bulles' ? b.color : undefined, tint: (n.exit === 'choix' && b.tint) || undefined, lines: lines(b.lines), to: ref(b.to) }));
+    if (n.exit !== 'next') m.branches = n.branches.map(b => ({ text: b.text || undefined, cond: b.cond || undefined, sinon: b.sinon || undefined, color: n.exit === 'bulles' ? b.color : undefined, tint: (n.exit === 'choix' && b.tint) || undefined, lines: lines(b.lines), to: ref(b.to), also: list(b.also) }));
     out.push(m);
   }
   return { fil: 1, name: P.name, start: 'n0', chars: P.chars.filter(c => chars.has(c.id)).map(c => ({ id: c.id, name: c.name, color: c.color })), acts: [...acts.values()], places: places.size ? [...places].map(x => [x, W.placeWord(P, x), (P.placeColors || {})[x]]) : undefined, nodes: out };

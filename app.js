@@ -155,6 +155,17 @@ function pickNode(ttl, ok, except) {
 }
 
 /* ---------- Plan ---------- */
+/** Nombre de lignes qu'occupe une phrase sur une carte (218 px), mesuré avec la vraie police. */
+{
+  const cx = document.createElement('canvas').getContext('2d'), fam = '"Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif', memo = new Map();
+  const wid = (t, b) => { cx.font = (b ? '700 ' : '') + '14px ' + fam; return cx.measureText(t).width; };
+  G.measure = l => {
+    const who = l.who ? (chr(l.who) || { name: l.who }).name : '', k = who + '|' + l.text; if (memo.has(k)) return memo.get(k);
+    let x = who ? 20 + wid(who + ' : ', true) : 0, n = 1;
+    lineText(l).split(' ').forEach(w => { const a = wid(w, true); if (x && x + a > 212) { n++; x = 0; } x += a + 4; while (x > 216) { n++; x -= 212; } });
+    if (memo.size > 5000) memo.clear(); memo.set(k, n); return n;
+  };
+}
 let stage, world, wires, bricks;
 function buildPlan() {
   const f = file(fileId);
@@ -223,7 +234,7 @@ function drawPlan() {
   if (view !== 'plan' || !world) return;
   const bad = new Set(W.check(P).filter(e => e.lvl === 'err').map(e => e.node));
   world.querySelectorAll('.card').forEach(e => e.remove());
-  const ns = P.nodes.filter(n => n.file === fileId);
+  const ns = P.nodes.filter(n => n.file === fileId); planThr = W.threads(P);
   const fol = follow && new Set(followed().map(n => n.id));
   ns.forEach(n => { const e = cardEl(n, bad.has(n.id)); if (fol && !fol.has(n.id)) e.classList.add('dim'); if (follow && n.id === followAt) e.classList.add('at'); world.append(e); });
   drawFollow();
@@ -238,15 +249,17 @@ function drawPlan() {
   $('#bu').disabled = !undo.length; $('#br').disabled = !redo.length;
   drawWires(); applyCam();
 }
+let planThr = new Set();
 function cardEl(n, bad) {
   const ls = W.shownLines(n), start = n.trig && (n.trig.debut || n.trig.lieu || n.trig.si);
   return h('div.card' + (start ? '.start' : '') + (n.wall ? '.mur' : ''), { 'data-id': n.id, style: `left:${n.x}px;top:${n.y}px` },
     h('div.hd', null, start && (() => { const i = icon('play'); i.classList.add('play'); return i; })(), (() => { const m = n.title && /^[^.]+\.(\d+)$/.exec(n.label); return m ? h('small', null, m[1]) : null; })(), h('span', null, title(n)), bad && h('i.bad'), n.wall && icon('wave'), n.exit !== 'next' && icon({ choix: 'fork', cond: 'cond', bulles: 'bub' }[n.exit])),
-    ls.length ? h('div.pv', null, ls.slice(0, G.MAXL).map(l => h('div', null, l.who && l.t !== 'tel' ? [dot(colorOf((chr(l.who) || {}).color)), nameEl(l.who), ' : '] : null, l.t === 'say' ? inked(lineText(l), l.tags) : h('i', null, lineText(l)))), ls.length > G.MAXL && h('div', null, h('i', null, '+ ' + (ls.length - G.MAXL) + (ls.length - G.MAXL > 1 ? ' lignes' : ' ligne')))) : null,
+    ls.length ? h('div.pv', null, ls.slice(0, G.MAXL).map(l => { const k = W.lineRows(n, l); return h('div' + (k > 1 ? '.long' : ''), { style: k > 1 ? `height:${k * G.LINE}px;-webkit-line-clamp:${k}` : null }, l.who && l.t !== 'tel' ? [dot(colorOf((chr(l.who) || {}).color)), nameEl(l.who), ' : '] : null, l.t === 'say' ? inked(lineText(l), l.tags) : h('i', null, lineText(l))); }), ls.length > G.MAXL && h('div', null, h('i', null, '+ ' + (ls.length - G.MAXL) + (ls.length - G.MAXL > 1 ? ' lignes' : ' ligne')))) : null,
     W.ports(n).map(q => {
       const b = q.b, m = b && b.lines.filter(l => l.t !== 'note').length, to = q.to;
       let stub = null;
-      if (!to) stub = b && n.exit === 'bulles' ? h('div.stub', null, 'revient') : h('div.stub.todo', null, 'à écrire');
+      if (!to && planThr.has(n.id)) stub = h('div.stub', null, 'fin du bruit');
+      else if (!to) stub = b && n.exit === 'bulles' ? h('div.stub', null, 'revient') : h('div.stub.todo', null, 'à écrire');
       else if (to[0] === '@') stub = h('div.stub', null, { '@fin': 'Fin', '@retour': 'Retour', '@suite': 'sortie' }[to]);
       else if (to[0] === '#') stub = h('div.stub.err', null, to.slice(1));
       else if (node(to) && node(to).file !== n.file) stub = h('div.stub', null, fname(file(node(to).file)) + ' · ' + title(node(to)));
@@ -254,15 +267,32 @@ function cardEl(n, bad) {
       return h('div.prt' + (hue ? '.hue' : ''), { 'data-port': q.key, style: hue ? '--c:' + hue : null },
         h('span', null, !b ? (n.exit === 'bulles' ? h('i', { style: 'font-style:normal;color:var(--dim)' }, 'Après les bulles' + (n.dur ? ' (' + n.dur + ' s)' : '')) : h('i', { style: 'font-style:normal;color:var(--dim)' }, 'Suite')) : n.exit === 'cond' ? (b.sinon ? 'Sinon' : 'Si ' + (b.cond || '…')) : b.text || '…'),
         m ? h('em', null, m + (m > 1 ? ' effets' : ' effet')) : null, stub, h('div.knob', { 'data-knob': q.key }));
-    }));
+    }), planThr.has(n.id) ? null : h('div.knob.par', { 'data-knob': '@par', 'aria-label': 'Bruits en même temps' }));
 }
 function curve(x1, y1, x2, y2) {
   const back = x2 < x1 + 20, d = back ? Math.min(220, 70 + Math.abs(y2 - y1) * .3 + (x1 - x2) * .15) : Math.max(36, Math.min(160, (x2 - x1) * .5));
   const a = [x1, y1, x1 + d, y1 + (back ? 50 : 0), x2 - d, y2 - (back ? 50 : 0), x2, y2];
   return { d: `M${a[0]} ${a[1]}C${a.slice(2).join(' ')}`, mx: (a[0] + 3 * a[2] + 3 * a[4] + a[6]) / 8, my: (a[1] + 3 * a[3] + 3 * a[5] + a[7]) / 8 };
 }
+/** Courbe verticale, du bas d'une carte vers le haut d'un bruit. */
+function vcurve(x1, y1, x2, y2) {
+  const d = Math.max(30, Math.min(150, Math.abs(y2 - y1) * .5)), a = [x1, y1, x1, y1 + d, x2, y2 - d, x2, y2];
+  return { d: `M${a[0]} ${a[1]}C${a.slice(2).join(' ')}`, mx: (a[0] + 3 * a[2] + 3 * a[4] + a[6]) / 8, my: (a[1] + 3 * a[3] + 3 * a[5] + a[7]) / 8 };
+}
+/** Rail violet : sort sous la carte, longe la gauche des bruits et entre dans chacun par son titre. */
+function rail(x1, y1, t) {
+  const x = t.x - 20, y2 = t.y + G.HEAD / 2, g = y1 + 24, a = 10; if (y2 < g + 2 * a || Math.abs(x1 - x) < 2 * a) return { ...vcurve(x1, y1, t.x + G.W / 2, t.y) };
+  const s = x < x1 ? -1 : 1; return { d: `M${x1} ${y1}V${g - a}q0 ${a} ${s * a} ${a}H${x - s * a}q${s * a} 0 ${s * a} ${a}V${y2 - a}q0 ${a} ${a} ${a}H${t.x}`, mx: x, my: y2 - 20 };
+}
+const parPoint = n => ({ x: n.x + G.W / 2, y: n.y + W.nodeHeight(n) });
 function drawWires() {
   let s = '', m = '';
+  const side = (n, key, id, c) => { s += `<path class="w par" d="${c.d}"/>`; m += `<g class="mid par" data-from="${n.id}" data-key="${key}" data-noise="${id}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`; };
+  P.nodes.forEach(n => {
+    if (n.file !== fileId) return; const a = parPoint(n), tgt = id => { const t = W.isRef(id) && node(id); return t && t.file === fileId ? t : null; };
+    (n.par || []).forEach(id => { const t = tgt(id); if (t) side(n, '@par', id, rail(a.x, a.y, t)); });
+    W.ports(n).forEach(q => (W.holder(n, q.key).also || []).forEach(id => { const t = tgt(id); if (t) side(n, q.key, id, curve(n.x + G.W, W.portY(n, q.key), t.x, t.y + G.HEAD / 2)); }));
+  });
   P.nodes.forEach(n => { if (n.file !== fileId) return; W.ports(n).forEach(q => {
     const t = W.isRef(q.to) && node(q.to); if (!t || t.file !== fileId) return;
     const c = curve(n.x + G.W, W.portY(n, q.key), t.x, t.y + G.HEAD / 2);
@@ -311,7 +341,7 @@ function gestures() {
     else if (mode === 'move') { st.n.x = Math.round(st.nx + dx / cam.z); st.n.y = Math.round(st.ny + dy / cam.z); st.card.classList.add('lift'); bin.hidden = false; const o = overBin(e); bin.classList.toggle('hot', o); st.card.classList.toggle('doomed', o); st.card.style.left = st.n.x + 'px'; st.card.style.top = st.n.y + 'px'; drawWires(); }
     else if (mode === 'link') {
       const n = node(st.id), w = toWorld(p.x, p.y);
-      $('#dragw').setAttribute('d', curve(n.x + G.W, W.portY(n, st.key), w.x, w.y).d);
+      const a = parPoint(n); $('#dragw').setAttribute('d', (st.key === '@par' ? vcurve(a.x, a.y, w.x, w.y) : curve(n.x + G.W, W.portY(n, st.key), w.x, w.y)).d);
       const o = under(e); world.querySelectorAll('.over').forEach(c => { if (c.dataset.id !== o) c.classList.remove('over'); });
       if (o) world.querySelector(`[data-id="${o}"]`).classList.add('over');
     }
@@ -323,7 +353,9 @@ function gestures() {
     const m = mode, trash = m === 'move' && st.moved && e.type === 'pointerup' && overBin(e); mode = null; bin.hidden = true; bin.classList.remove('hot'); if (!m || !st) return;
     if (e.type === 'pointercancel') { if (m === 'move') { st.n.x = st.nx; st.n.y = st.ny; } return drawPlan(); }
     if (!st.moved) {
+      if (st.mid && st.mid.dataset.noise) return noiseMenu(node(st.mid.dataset.from), st.mid.dataset.key, st.mid.dataset.noise);
       if (st.mid) return portMenu(node(st.mid.dataset.from), st.mid.dataset.key, true);
+      if (st.key === '@par') return parMenu(node(st.id));
       if (st.key) return portMenu(node(st.id), st.key);
       if (st.id) return openEditor(st.id);
       return;
@@ -333,7 +365,9 @@ function gestures() {
     if (m === 'link') {
       const o = under(e), n = node(st.id), key = st.key, w = toWorld(p.x, p.y);
       drawPlan();
-      if (o) { W.setPort(n, key, o); commit(); }
+      if (o && o === n.id) return;
+      if (key === '@par') { if (o) linkNoise(n, '@par', o); else addNoise(n, '@par', { x: w.x - G.W / 2, y: w.y }); return; }
+      if (o) connect(n, key, o);
       else kinds('Ajouter ici', k => createFrom(n, key, k, { x: w.x, y: w.y - 20 }));
     }
   };
@@ -352,6 +386,7 @@ const KINDS = [['next', 'Passage', 'Répliques, narration, actions, puis la suit
 const kinds = (ttl, fn, extra = []) => menu(ttl, [...KINDS.map(k => ({ label: k[1], sub: k[2], icon: k[3], fn: () => fn(k[0]) })), ...extra]);
 function setExit(n, kind) {
   if (n.exit === kind) return;
+  W.holders(n).forEach(o => { (o.also || []).forEach(x => W.addTo(n, 'par', x)); delete o.also; });      // les bruits branchés sur une sortie jouent pendant le nœud
   let B = n.branches.filter(b => !b.sinon); const old = n.exit === 'next' ? n.to : (B.find(b => W.isRef(b.to)) || n.branches.find(b => W.isRef(b.to)) || {}).to || (n.exit === 'bulles' ? n.to : null);
   if (kind !== 'bulles') B.forEach(b => { if (b.to === '@suite') b.to = null; });
   if (kind === 'next') { n.to = old || null; n.branches = B.filter(b => b.text || b.cond || b.lines.length); }
@@ -388,6 +423,45 @@ function createFrom(n, key, kind, pos, before) {
   if (old && kind === 'cond') m.branches[m.branches.length - 1].to = old;
   P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); W.setPort(n, key, m.id); free(m); commit(); openEditor(m.id); return m;
 }
+/** Relie une sortie. Deux suites ne peuvent pas coexister, mais un bruit joue en même temps que l'autre. */
+function connect(n, key, id) {
+  const o = W.holder(n, key), t = node(id), cur = W.isRef(o.to) && node(o.to);
+  if (!cur || cur === t) { W.setPort(n, key, id); commit(); return; }
+  if (t.wall) { W.addTo(o, 'also', id); commit(); toast('Joue en même temps que la suite'); return; }
+  if (cur.wall) { W.addTo(o, 'also', cur.id); W.dropFrom(o, 'also', id); o.to = id; commit(); toast('Le bruit joue maintenant en même temps'); return; }
+  W.setPort(n, key, id); commit(); undoToast('Lien remplacé');
+}
+function undoToast(msg) { const mark = last; toast(msg, 'Annuler', () => { if (last === mark) restore(undo, redo); else toast('Trop tard : utilise la flèche Annuler'); }); }
+const noiseList = (n, key) => key === '@par' ? [n, 'par'] : [W.holder(n, key), 'also'];
+function linkNoise(n, key, id) {
+  const t = node(id); if (!t || t === n) return;
+  const go = () => { W.addTo(...noiseList(n, key), id); commit(); if (openId) drawEditor(); };
+  if (t.wall) return go();
+  sure('Passer ce nœud derrière le mur ?', '« ' + title(t) + ' » est un passage normal. Seul un nœud « Derrière le mur » peut jouer en même temps qu\'un autre.', 'Passer derrière le mur', () => { t.wall = true; go(); }, true);
+}
+/** Nouveau bruit joué pendant le nœud ('@par'), ou en même temps que sa suite. `before` : inséré devant un bruit existant. */
+function addNoise(n, key, pos, before) {
+  const b = before && node(before), c = !b && key !== '@par' && node(W.holder(n, key).to), m = W.newNode(P, n.file, { wall: true });
+  const at = pos || (b ? { x: b.x, y: b.y } : c ? { x: c.x, y: c.y + W.nodeHeight(c) + 56 } : { x: n.x, y: n.y + W.nodeHeight(n) + 56 }); m.x = Math.round(at.x); m.y = Math.round(at.y);
+  const [o, k] = noiseList(n, key);
+  if (b) { for (let x = b, i = 0; x && planThr.has(x.id) && i < 200; i++) { x.x += G.W + 110; x = node(x.to); } m.to = b.id; o[k] = o[k].map(x => x === b.id ? m.id : x); } else W.addTo(o, k, m.id);
+  const l = W.newLine('say', { who: '', expr: '', text: '' }); m.lines.push(l);      // le curseur est déjà dans la phrase
+  P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); drawEditor(true, l.id); return m;
+}
+function noiseMenu(n, key, id) {
+  menu('En même temps', [
+    { label: 'Ouvrir « ' + nameOf(id) + ' »', icon: 'pen', fn: () => openEditor(id) },
+    { label: 'Insérer un bruit avant', icon: 'wave', fn: () => addNoise(n, key, null, id) },
+    { label: 'Détacher ce bruit', icon: 'cut', fn: () => { W.dropFrom(...noiseList(n, key), id); commit(); undoToast('Bruit détaché'); if (openId) drawEditor(); } }]);
+}
+function parMenu(n) {
+  menu('Pendant ce nœud', [
+    { label: 'Nouveau bruit en même temps', sub: 'Ajoutes-en autant que tu veux, ils jouent ensemble', icon: 'wave', fn: () => addNoise(n, '@par') },
+    { label: 'Relier à un bruit existant', icon: 'link', fn: () => pickNode('Quel bruit ?', m => linkNoise(n, '@par', m.id), n.id) },
+    ...(n.par || []).map(id => ({ label: nameOf(id), sub: 'Déjà branché : ouvrir ou détacher', icon: 'go', fn: () => noiseMenu(n, '@par', id) }))]);
+}
+/** Bruits branchés sur une sortie ou un nœud, dans l'écriture. */
+const noiseChips = (n, key) => { const [o, k] = noiseList(n, key); return (o[k] || []).map(id => h('button.chip.sm.wv', { onclick: () => noiseMenu(n, key, id) }, icon('wave'), h('span', { style: 'max-width:230px' }, nameOf(id)))); };
 function portMenu(n, key, wire) {
   const q = W.ports(n).find(x => x.key === key); if (!q) return;
   const to = q.to, linked = to && to[0] !== '@' && to[0] !== '#', bub = n.exit === 'bulles' && q.b;
@@ -396,10 +470,11 @@ function portMenu(n, key, wire) {
   if (linked) return menu(ttl, [
     { label: 'Ouvrir « ' + nameOf(to) + ' »', icon: 'pen', fn: () => openEditor(to) },
     ...KINDS.map(k => ({ label: 'Insérer : ' + k[1].toLowerCase(), icon: k[3], fn: () => createFrom(n, key, k[0], null, true) })),
+    { label: 'Ajouter un bruit en même temps', sub: 'Joue en parallèle de cette suite', icon: 'wave', fn: () => addNoise(n, key) },
     { label: 'Relier ailleurs', icon: 'link', fn: () => pickNode('Relier à', m => set(m.id)()) },
     { label: 'Couper le lien', icon: 'cut', fn: set(null) }]);
   kinds(ttl, k => createFrom(n, key, k), [
-    { label: 'Relier à un nœud existant', icon: 'link', fn: () => pickNode('Relier à', m => set(m.id)()) },
+    { label: 'Relier à un nœud existant', icon: 'link', fn: () => pickNode('Relier à', m => { connect(n, key, m.id); if (openId) drawEditor(); }) },
     bub && { label: 'La bulle revient', sub: 'Ses effets s\'appliquent, puis les bulles reprennent', icon: 'loop', fn: set(null) },
     bub && { label: 'Termine les bulles', sub: 'L\'histoire continue après les bulles', icon: 'go', fn: set('@suite') },
     { label: 'Fin de la scène', sub: 'Rend la main au jeu', icon: 'stop', fn: set('@fin') },
@@ -419,6 +494,8 @@ function chapters() {
     }, { ph: 'Le bar', hint: 'Ses nœuds s\'appelleront le_bar.001, le_bar.002… Pour le ranger dans un dossier : « acte_1/le_bar ».' }) },
     { label: 'Nom et fichier de « ' + fname(file(fileId)) + ' »', icon: 'pen', fn: chapterForm },
     P.nodes.some(n => n.file === fileId) && { label: 'Renuméroter les nœuds', sub: 'Dans l\'ordre de lecture : ' + W.filePrefix(file(fileId)) + '.001, .002…', icon: 'list', fn: () => sure('Renuméroter « ' + fname(file(fileId)) + ' » ?', 'Tous les nœuds du chapitre sont numérotés dans l\'ordre de lecture. Les liens et les conditions suivent. Les titres restent.', 'Renuméroter', () => { W.renumber(P, fileId); commit(); drawPlan(); toast('Nœuds renumérotés'); }, true) },
+    P.nodes.some(n => n.file === fileId && n.lines.filter(W.isPhrase).length > 1) && { label: 'Séparer : un nœud par phrase', sub: 'Pour tout « ' + fname(file(fileId)) + ' »', icon: 'cut', fn: () => sure('Un nœud par phrase ?', 'Chaque phrase de « ' + fname(file(fileId)) + ' » prend son propre nœud. Le chapitre est ensuite rangé et renuméroté.', 'Séparer', () => { let k = 0; P.nodes.filter(n => n.file === fileId).forEach(n => { k += W.splitPhrases(P, n).length; }); W.renumber(P, fileId); W.layout(P, fileId); commit(); buildPlan(); home(); undoToast(k + ' nœuds créés'); }, true) },
+    { label: 'Écriture : ' + (P.one === false ? 'plusieurs phrases par nœud' : 'un nœud par phrase'), sub: 'Toucher pour changer', icon: 'pen', fn: () => { if (P.one === false) delete P.one; else P.one = false; commit(); toast(P.one === false ? 'Les phrases s\'ajoutent dans le même nœud' : 'Chaque nouvelle phrase crée un nœud'); } },
     P.files.length > 1 && { label: 'Supprimer « ' + fname(file(fileId)) + ' »', icon: 'trash', danger: true, fn: () => sure('Supprimer ce chapitre ?', 'Ses nœuds disparaissent du projet. Tu peux encore annuler ensuite.', 'Supprimer', () => { W.removeNodes(P, P.nodes.filter(n => n.file === fileId).map(n => n.id)); P.files = P.files.filter(f => f.id !== fileId); fileId = P.files[0].id; commit(); buildPlan(); home(); }) }]);
 }
 
@@ -441,11 +518,12 @@ function area(cls, val, ph, set, at = {}) { const t = h('textarea' + cls, { rows
 function drawEditor(top, focus) {
   const n = node(openId), E = $('#editor'); if (!n) return;
   const sc = $('.scroll', E), keep = top || !sc ? 0 : sc.scrollTop;
-  const from = P.nodes.filter(m => W.ports(m).some(q => q.to === n.id) || (() => { let f = 0; W.eachLines(m, ls => ls.forEach(l => { if (l.t === 'call' && l.to === n.id) f = 1; })); return f; })());
+  const isThr = W.threads(P).has(n.id), from = P.nodes.filter(m => W.ports(m).some(q => q.to === n.id) || W.noisesOf(m).includes(n.id) || (() => { let f = 0; W.eachLines(m, ls => ls.forEach(l => { if (l.t === 'call' && l.to === n.id) f = 1; })); return f; })());
   const body = h('div.scroll', null,
     h('div.from', null, h('span.dim.sm', null, from.length ? 'Vient de' : n.trig && (n.trig.debut || n.trig.lieu || n.trig.si) ? 'Se lance tout seul' : 'Rien n\'y mène encore'), from.map(m => h('button.chip.sm', { onclick: () => openEditor(m.id) }, h('span', { style: 'max-width:190px' }, title(m))))),
     n.wall && h('div.murtag', null, icon('wave'), h('span', null, 'Derrière le mur : en gris à la lecture')),
     linesEl(n, n.lines, true),
+    h('div.wvbox', null, h('span', null, 'Derrière le mur, en même temps'), h('div.chips', null, noiseChips(n, '@par'), h('button.chip.sm.add', { onclick: () => addNoise(n, '@par') }, icon('plus'), 'Bruit'), P.nodes.some(m => m.wall && m !== n) && h('button.chip.sm.add', { onclick: () => pickNode('Quel bruit ?', m => linkNoise(n, '@par', m.id), n.id) }, icon('link'), 'Existant'))),
     h('h2', null, 'Et ensuite'),
     h('div.seg', { role: 'tablist' }, [['next', 'Suite'], ['choix', 'Choix'], ['cond', 'Condition'], ['bulles', 'Bulles']].map(([k, t]) => h('button' + (n.exit === k ? '.on' : ''), { role: 'tab', 'aria-selected': String(n.exit === k), onclick: () => { setExit(n, k); commit(); drawEditor(); } }, t))),
     n.exit === 'next' ? destEl(n, 'main') : exitEl(n),
@@ -472,7 +550,8 @@ function nodeMenu(n, plan) {
   menu(title(n), [
     plan && { label: 'Ouvrir', icon: 'pen', fn: () => openEditor(n.id) },
     { label: 'Lire à partir d\'ici', icon: 'play', fn: () => { if (openId) closeEditor(); startPlay(n.id); } },
-    { label: n.wall ? 'Remettre en passage normal' : 'Passer derrière le mur', sub: n.wall ? null : 'Autre couleur sur le plan, texte en gris à la lecture', icon: 'wave', fn: () => { if (n.wall) delete n.wall; else n.wall = true; commit(); if (openId) drawEditor(); else drawPlan(); } },
+    { label: n.wall ? 'Remettre en passage normal' : 'Passer derrière le mur', sub: n.wall ? null : 'Autre couleur sur le plan, texte en gris à la lecture', icon: 'wave', fn: () => { if (n.wall) { delete n.wall; W.unpar(P, n.id); } else n.wall = true; commit(); if (openId) drawEditor(); else drawPlan(); } },
+    n.lines.filter(W.isPhrase).length > 1 && { label: 'Un nœud par phrase', sub: 'Sépare ce nœud en ' + n.lines.filter(W.isPhrase).length, icon: 'cut', fn: () => { if (openId) closeEditor(); const k = W.splitPhrases(P, n).length; P.nodes.forEach(m => { if (m.file === n.file && m.x > n.x + 40 && !(m.y === n.y && m.auto && m.x <= n.x + k * (G.W + 110))) m.x += k * (G.W + 110); }); commit(); drawPlan(); undoToast('Séparé en ' + (k + 1) + ' nœuds'); } },
     { label: 'Voir le code .wall', icon: 'text', fn: () => code(n.label, W.writeNode(P, n)) },
     { label: 'Dupliquer', icon: 'copy', fn: () => { const m = JSON.parse(JSON.stringify(n)); m.id = W.uid(); m.x += 30; m.y += W.nodeHeight(n) + 30; m.trig = null; m.auto = true; m.pre = ''; m.title = n.title ? n.title + ' (copie)' : ''; const fresh = ls => ls.forEach(l => { l.id = W.uid(); }); fresh(m.lines); m.branches.forEach(b => { b.id = W.uid(); fresh(b.lines); }); m.label = W.autoLabel(P, m); P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); } },
     P.files.length > 1 && { label: 'Déplacer dans un autre chapitre', icon: 'go', fn: () => menu('Vers quel chapitre ?', P.files.filter(f => f.id !== n.file).map(f => ({ label: fname(f), icon: 'text', fn: () => { n.file = f.id; fileId = f.id; if (n.auto) W.renameLabel(P, n, W.autoLabel(P, n)); free(n); commit(); if (openId) drawEditor(); else { buildPlan(); goTo(n); } } }))) },
@@ -481,9 +560,22 @@ function nodeMenu(n, plan) {
 
 const TYPES = [['say', 'Réplique'], ['nar', 'Narration'], ['act', 'Action'], ['jalon', 'Jalon', 'Retient un fait pour plus tard', 'pen'], ['emo', 'Émotion', 'Fait bouger les axes émotionnels', 'loop'], ['wait', 'Pause', 'En secondes', 'stop'], ['tel', 'Message téléphone', 'Reçu ou envoyé', 'bub'], ['lieu', 'Changer de lieu', '', 'go'], ['call', 'Appeler un nœud', 'Le joue, puis revient ici', 'link'], ['note', 'Note pour moi', 'Commentaire, jamais affiché en jeu', 'text'], ['raw', 'Ligne .wall libre', 'Son du mur, planche, lumière, séquence…', 'text']];
 function prevSpeaker(lines, i) { let a = null; for (let k = i - 1; k >= 0; k--) { const l = lines[k]; if (l.t === 'say' && l.who) { if (a === null) a = l.who; else if (l.who !== a) return l.who; } } return a; }
+/** Phrases qui précèdent, en remontant les nœuds : pour deviner qui parle. */
+function trail(n) {
+  let out = [...n.lines], c = n;
+  for (let k = 0; k < 12; k++) { const p = P.nodes.filter(m => W.ports(m).some(q => q.to === c.id)); if (p.length !== 1 || p[0] === n) break; c = p[0]; out = [...c.lines, ...out]; }
+  return out.filter(W.isPhrase);
+}
+/** Écrit une phrase dans un nouveau nœud, placé juste après celui-ci, et l'ouvre. */
+function nextPhrase(n, l) {
+  const tail = { exit: n.exit, to: n.to, branches: n.branches, dur: n.dur, also: n.also }, m = W.newNode(P, n.file, { x: n.x + G.W + 110, y: n.y, lines: [l] });
+  if (W.isRef(n.to) || n.branches.some(b => W.isRef(b.to))) P.nodes.forEach(k => { if (k.file === n.file && k !== n && k.x > n.x + 40) k.x += G.W + 110; });
+  if (n.wall) m.wall = true; Object.assign(m, tail); if (!tail.also) delete m.also; Object.assign(n, { exit: 'next', branches: [], to: m.id, dur: '' }); delete n.also;
+  P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); drawEditor(true, l.id);
+}
 function insert(lines, i, type) {
-  const put = l => { lines.splice(i, 0, l); redraw(l.id); };
-  if (type === 'say') { const who = prevSpeaker(lines, i) || (P.chars[0] || {}).id; if (who) return put(W.newLine('say', { who, expr: '', text: '' })); return newChar(id => put(W.newLine('say', { who: id, expr: '', text: '' }))); }
+  const n = node(openId), main = lines === n.lines, put = l => { if (P.one !== false && main && W.isPhrase(l) && i === lines.length && lines.some(W.isPhrase)) return nextPhrase(n, l); lines.splice(i, 0, l); redraw(l.id); };
+  if (type === 'say') { const tr = main && i === lines.length ? trail(n) : null, who = (tr ? prevSpeaker(tr, tr.length) : prevSpeaker(lines, i)) || (P.chars[0] || {}).id; if (who) return put(W.newLine('say', { who, expr: '', text: '' })); return newChar(id => put(W.newLine('say', { who: id, expr: '', text: '' }))); }
   if (type === 'nar') return put(W.newLine('say', { who: '', expr: '', text: '' }));
   if (type === 'act') return pickAct('', act => { const a = P.acts.find(x => x.id === act); const fin = who => put(W.newLine('act', { act, who })); if ((a.code || '{perso}').includes('{perso}')) pickChar('', fin, W.needsWho(a) ? '' : 'Personne en particulier'); else fin(''); });
   if (type === 'jalon') return pickFlag('', name => put(W.newLine('jalon', { name, op: '=', val: 'vrai' })));
@@ -582,8 +674,15 @@ function lineEl(n, lines, l, i) {
     { label: 'Supprimer', icon: 'trash', danger: true, fn: del }]), 'aria-label': 'Options de la ligne' }, icon('more'));
   const enter = e => {
     if (e.isComposing) return;
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const k = lines.indexOf(l) + 1; const who = l.who ? prevOther(lines, k) : ''; const m = W.newLine('say', { who, expr: '', text: '' }); lines.splice(k, 0, m); redraw(m.id); }
-    if (e.key === 'Backspace' && !e.target.value) { e.preventDefault(); del(); }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const k = lines.indexOf(l) + 1;
+      if (P.one !== false && lines === n.lines && !lines.slice(k).some(W.isPhrase)) { const tr = trail(n); return nextPhrase(n, W.newLine('say', { who: l.who ? prevOther(tr, tr.length) : '', expr: '', text: '' })); }
+      const who = l.who ? prevOther(lines, k) : ''; const m = W.newLine('say', { who, expr: '', text: '' }); lines.splice(k, 0, m); redraw(m.id); }
+    if (e.key === 'Backspace' && !e.target.value) {
+      e.preventDefault();
+      const back = P.nodes.filter(m => W.ports(m).some(q => q.to === n.id));
+      if (P.one !== false && lines === n.lines && lines.length === 1 && back.length === 1 && n.exit === 'next' && !n.par) { W.dropNode(P, n); commit(); openEditor(back[0].id); const z = back[0].lines.filter(W.isPhrase).pop(); if (z) drawEditor(false, z.id); return; }
+      del();
+    }
   };
   const cmt = l.c != null && l.t !== 'note' && h('input.cmt', { value: l.c, 'data-f': 'c' + l.id, 'aria-label': 'Note', oninput: e => { l.c = e.target.value; commit(true); }, onchange: e => { if (!e.target.value.trim()) { delete l.c; redraw(); } } });
   const who = (none) => { const c = l.who && chr(l.who); return h('button.who' + (l.who ? '' : '.soft'), { onclick: () => pickChar(l.who, v => { if (v !== l.who) l.expr = ''; l.who = v; redraw(l.id); }, none) }, l.who ? [dot(colorOf((c || {}).color)), nameEl(l.who)] : none || 'Choisir qui'); };
@@ -622,10 +721,11 @@ function split(n, at) {
   m.lines = n.lines.splice(at); Object.assign(m, keep); Object.assign(n, { exit: 'next', branches: [], to: m.id, dur: '' });
   P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); redraw(); toast('Nœud coupé en deux');
 }
-function destEl(n, key) {
-  const q = W.ports(n).find(x => x.key === key), to = q.to, bub = n.exit === 'bulles' && q.b;
+function destEl(n, key) { const c = noiseChips(n, key); return c.length ? h('div', null, destBtn(n, key), h('div.chips', { style: 'margin-top:8px' }, h('span.dim.sm', { style: 'align-self:center' }, 'avec'), c)) : destBtn(n, key); }
+function destBtn(n, key) {
+  const thr = W.threads(P).has(n.id), q = W.ports(n).find(x => x.key === key), to = q.to, bub = n.exit === 'bulles' && q.b;
   const txt = !to && bub ? 'La bulle revient' : nameOf(to);
-  return h('button.dest' + (!to && !bub ? '.todo' : to && to[0] === '#' ? '.err' : ''), { onclick: () => portMenu(n, key) }, icon(!to ? (bub ? 'loop' : 'plus') : to === '@fin' ? 'stop' : 'go'), h('span', null, !to && !bub ? 'À écrire : choisir la suite' : txt), icon('down'));
+  return h('button.dest' + (!to && !bub && !thr ? '.todo' : to && to[0] === '#' ? '.err' : ''), { onclick: () => portMenu(n, key) }, icon(!to ? (bub ? 'loop' : 'plus') : to === '@fin' ? 'stop' : 'go'), h('span', null, !to && thr ? 'Fin du bruit' : !to && !bub ? 'À écrire : choisir la suite' : txt), icon('down'));
 }
 function condEl(val, set, ph) {
   const msg = h('div.msg'), chk = () => { msg.textContent = ''; if (inp.value.trim()) try { W.parseExpr(inp.value); } catch (e) { msg.textContent = e.message; } };

@@ -128,9 +128,10 @@ function autoLabel(p, n) {
 /** Ordre de lecture d'un chapitre : un nœud vient après tous ceux qui y mènent (hors retours en arrière). */
 function readingOrder(p, fileId) {
   const ns = p.nodes.filter(n => n.file === fileId), by = new Map(ns.map(n => [n.id, n])), inc = new Set(), out = [], seen = new Set();
-  ns.forEach(n => ports(n).forEach(q => { if (q.to !== n.id) inc.add(q.to); }));
+  const kids = n => [...noisesOf(n), ...ports(n).map(q => q.to)];
+  ns.forEach(n => kids(n).forEach(x => { if (x !== n.id) inc.add(x); }));
   const rank = n => n.trig && n.trig.debut ? 0 : !inc.has(n.id) ? 1 : 2;
-  const visit = n => { seen.add(n.id); [...ports(n)].reverse().forEach(q => { const m = by.get(q.to); if (m && !seen.has(m.id)) visit(m); }); out.unshift(n); };
+  const visit = n => { seen.add(n.id); kids(n).reverse().forEach(x => { const m = by.get(x); if (m && !seen.has(m.id)) visit(m); }); out.unshift(n); };
   const roots = [...ns].sort((a, b) => rank(a) - rank(b) || a.y - b.y || a.x - b.x), first = roots.filter(n => rank(n) < 2);
   first.reverse().forEach(n => { if (!seen.has(n.id)) visit(n); });
   const loops = []; roots.forEach(n => { if (!seen.has(n.id)) { const k = out.length; visit(n); loops.push(...out.splice(0, out.length - k)); } });
@@ -173,7 +174,36 @@ function ports(n) {
   if (n.exit === 'next' || n.exit === 'bulles') out.push({ key: 'main', b: null, get to() { return n.to; } });
   return out;
 }
-function setPort(n, key, to) { if (key === 'main') n.to = to; else n.branches.find(b => b.id === key).to = to; }
+/** Porteur d'une sortie : le nœud lui-même ou l'une de ses options. Il a `to` (la suite) et `also`
+    (des bruits qui démarrent en même temps que cette suite). `n.par` : bruits joués pendant le nœud. */
+const holder = (n, key) => key === 'main' ? n : n.branches.find(b => b.id === key);
+const holders = n => [n, ...n.branches];
+function setPort(n, key, to) { const h = holder(n, key); h.to = to; if (!to && h.also && h.also.length) { h.to = h.also.shift(); if (!h.also.length) delete h.also; } }
+const addTo = (o, k, id) => { o[k] = [...new Set([...(o[k] || []), id])]; };
+const dropFrom = (o, k, id) => { if (!o[k]) return; o[k] = o[k].filter(x => x !== id); if (!o[k].length) delete o[k]; };
+/** Bruits lancés par un nœud, pendant lui ou avec sa suite. */
+const noisesOf = n => [...(n.par || []), ...ports(n).flatMap(q => holder(n, q.key).also || [])];
+/** Transforme toutes les références entre nœuds. */
+function mapRefs(p, fix) {
+  p.nodes.forEach(n => {
+    const list = (o, k) => { if (!o[k]) return; o[k] = [...new Set(o[k].map(fix).filter(Boolean))]; if (!o[k].length) delete o[k]; };
+    list(n, 'par');
+    holders(n).forEach(h => { h.to = fix(h.to); list(h, 'also'); if (!h.to && h.also) { h.to = h.also.shift(); if (!h.also.length) delete h.also; } });
+    eachLines(n, ls => ls.forEach(l => { if (l.t === 'call') l.to = fix(l.to); }));
+  });
+}
+/** Nœuds « derrière le mur » qui ne se jouent qu'en parallèle du récit. */
+function threads(p) {
+  const by = new Map(p.nodes.map(n => [n.id, n])), inc = new Set(), main = new Set(), Q = [];
+  const calls = n => { const c = []; eachLines(n, ls => ls.forEach(l => { if (l.t === 'call') c.push(l.to); })); return c; };
+  p.nodes.forEach(n => [...ports(n).map(q => q.to), ...calls(n), ...noisesOf(n)].forEach(x => { if (x !== n.id) inc.add(x); }));
+  const add = id => { if (by.has(id) && !main.has(id)) { main.add(id); Q.push(id); } };
+  p.nodes.forEach(n => { if (!n.wall || n.trig || !inc.has(n.id)) add(n.id); });
+  while (Q.length) { const n = by.get(Q.shift()); ports(n).forEach(q => add(q.to)); calls(n).forEach(add); }
+  return new Set(p.nodes.filter(n => n.wall && !main.has(n.id)).map(n => n.id));
+}
+/** Un nœud redevenu normal ne peut plus jouer en parallèle. */
+const unpar = (p, id) => p.nodes.forEach(n => { dropFrom(n, 'par', id); holders(n).forEach(h => dropFrom(h, 'also', id)); });
 function eachLines(n, fn) { fn(n.lines, n, null); if (n.exit !== 'next') n.branches.forEach(b => fn(b.lines, n, b)); }
 
 /** Change le nom technique d'un nœud, et les références écrites à la main. */
@@ -197,21 +227,13 @@ function renameLabel(p, n, label) {
 }
 const parseLabelRef = (p, l) => { const n = p.nodes.find(m => m.label === l); return n ? n.id : '#' + l; };
 function resolveRefs(p) {
-  const fix = to => to && to[0] === '#' ? parseLabelRef(p, to.slice(1)) : to;
-  p.nodes.forEach(n => {
-    n.to = fix(n.to); n.branches.forEach(b => { b.to = fix(b.to); });
-    eachLines(n, ls => ls.forEach(l => { if (l.t === 'call') l.to = fix(l.to); }));
-  });
+  mapRefs(p, to => to && to[0] === '#' ? parseLabelRef(p, to.slice(1)) : to);
 }
 function removeNodes(p, ids, keepLabels) {
   const set = new Set(ids), lab = {};
   p.nodes.forEach(n => { if (set.has(n.id)) lab[n.id] = n.label; });
   p.nodes = p.nodes.filter(n => !set.has(n.id));
-  const fix = to => set.has(to) ? (keepLabels ? '#' + lab[to] : null) : to;
-  p.nodes.forEach(n => {
-    n.to = fix(n.to); n.branches.forEach(b => { b.to = fix(b.to); });
-    eachLines(n, ls => ls.forEach(l => { if (l.t === 'call') l.to = fix(l.to); }));
-  });
+  mapRefs(p, to => set.has(to) ? (keepLabels ? '#' + lab[to] : null) : to);
 }
 
 /** Retire un nœud ; renvoie vrai si ses liens entrants ont été recollés à sa suite. */
@@ -221,6 +243,9 @@ function dropNode(p, n) {
   let k = 0; const fix = (o, key) => { if (o[key] === n.id) { o[key] = next; if (next) k++; } };
   p.nodes.forEach(m => { if (m === n) return; fix(m, 'to'); m.branches.forEach(b => fix(b, 'to')); });
   const t = next && isRef(next) && p.nodes.find(m => m.id === next);
+  /* Dans une piste de bruits, le suivant prend la place ; les bruits qu'il lançait passent à la suite. */
+  p.nodes.forEach(m => [[m, 'par'], ...holders(m).map(h => [h, 'also'])].forEach(([o, key]) => { if (!o[key] || !o[key].includes(n.id)) return; if (t && t.wall && !o[key].includes(t.id)) { o[key] = o[key].map(x => x === n.id ? t.id : x); k++; } else dropFrom(o, key, n.id); }));
+  if (t) noisesOf(n).forEach(x => { if (x !== t.id && x !== n.id) addTo(t, 'par', x); });
   if (t && n.trig && !t.trig) t.trig = n.trig;                      // le début de l'histoire passe au nœud suivant
   removeNodes(p, [n.id]);
   return k > 0;
@@ -277,18 +302,20 @@ function writeLines(p, lines, pad, out, wall) {
     code.forEach(c => { const s = c.trim() ? pad + c : ''; out.push(quiet ? hush(s) : s); });
   });
 }
-function goto(p, to) {
-  if (!to) return 'fin   # à écrire';
-  if (to === '@fin') return 'fin';
-  if (to === '@retour') return 'retour';
-  return 'va ' + labelOf(p, to);
+function goto(p, h, thr) {
+  const to = h.to, also = (h.also || []).map(x => labelOf(p, x)).filter(Boolean), more = also.length ? '   # + ' + also.join(' ') : '';
+  if (!to) return thr ? 'fin   # fin du bruit' : 'fin   # à écrire';
+  if (to === '@fin') return 'fin' + more;
+  if (to === '@retour') return 'retour' + more;
+  return 'va ' + labelOf(p, to) + more;
 }
 const okCond = c => c && c.trim();
-function writeNode(p, n) {
-  const out = [];
+function writeNode(p, n, set) {
+  const out = [], thr = (set || threads(p)).has(n.id);
   if (n.pre) out.push(...n.pre.split('\n'));
   out.push('=== ' + n.label);
   if (n.wall) out.push('# @mur');
+  if (n.par && n.par.length) out.push('# @avec ' + n.par.map(x => labelOf(p, x)).filter(Boolean).join(' '));
   const t = n.trig;
   if (t) {
     if (t.debut) out.push('@debut');
@@ -307,7 +334,7 @@ function writeNode(p, n) {
       B.forEach(b => {
         out.push(I + '* ' + quote(b.text || '…') + (okCond(b.cond) ? ' si ' + b.cond.trim() : '') + (b.tint && TINTS[b.tint] ? '   # @' + b.tint : ''));
         writeLines(p, b.lines, I + I, out, n.wall);
-        out.push(I + I + goto(p, b.to));
+        out.push(I + I + goto(p, b, thr));
       });
     }
   } else if (n.exit === 'cond') {
@@ -316,13 +343,13 @@ function writeNode(p, n) {
     conds.forEach((b, i) => {
       out.push((i ? 'sinon si ' : 'si ') + (okCond(b.cond) ? b.cond.trim() : 'faux   # condition à écrire'));
       writeLines(p, b.lines, I, out, n.wall);
-      out.push(I + goto(p, b.to));
+      out.push(I + goto(p, b, thr));
     });
     if (other) {
       const pad = conds.length ? I : '';
       if (conds.length) out.push('sinon');
       writeLines(p, other.lines, pad, out, n.wall);
-      out.push(pad + goto(p, other.to));
+      out.push(pad + goto(p, other, thr));
     } else out.push('fin   # à écrire');
   } else if (n.exit === 'bulles') {
     if (B.length) {
@@ -330,18 +357,19 @@ function writeNode(p, n) {
       B.forEach(b => {
         q.push(I + '* ' + (b.color || 'gris') + ' ' + quote(b.text || '…') + (b.opts ? ' ' + b.opts.trim() : '') + (b.to === '@suite' ? ' sortie' : '') + (okCond(b.cond) ? ' si ' + b.cond.trim() : ''));
         { const x = []; writeLines(p, b.lines, I + I, x); q.push(...x.map(s => s.replace(/^#\| ?/, ''))); }
-        if (b.to && b.to !== '@suite') q.push(I + I + goto(p, b.to));
+        if (b.to && b.to !== '@suite') q.push(I + I + goto(p, b, thr));
       });
       out.push('', ...q.map(hush));
     }
-    out.push(goto(p, n.to));
-  } else out.push(goto(p, n.to));
+    out.push(goto(p, n, thr));
+  } else out.push(goto(p, n, thr));
   return out.join('\n');
 }
 function writeFile(p, f) {
   const parts = [];
   if (f.header && f.header.trim()) parts.push(f.header.replace(/\s+$/, ''));
-  p.nodes.filter(n => n.file === f.id).forEach(n => parts.push(writeNode(p, n)));
+  const set = threads(p);
+  p.nodes.filter(n => n.file === f.id).forEach(n => parts.push(writeNode(p, n, set)));
   return parts.join('\n\n') + '\n';
 }
 function writeCharacters(p) {
@@ -479,6 +507,7 @@ function importFile(p, path, text) {
     body = body.filter(it => {
       if (it.comment) {
         if (/^#\s*@mur$/.test(it.comment)) { n.wall = true; return false; }
+        const w = /^#\s*@avec\s+(.+)$/.exec(it.comment); if (w) { n.par = w[1].trim().split(/\s+/).map(x => '#' + cleanLabel(x)); return false; }
         const m = /^#@ (-?\d+),(-?\d+)(?: (.*))?$/.exec(it.comment);
         if (m && n.x === 0 && !n._pos) { n.x = +m[1]; n.y = +m[2]; n._pos = 1; if (m[3]) n.title = m[3]; return false; }
         return true;
@@ -503,10 +532,10 @@ function importFile(p, path, text) {
   return { kind: 'story', file: f.id, nodes: p.nodes.filter(n => n.file === f.id).length };
 }
 function terminator(it) {
-  const w = firstWord(it.text);
-  if (w === 'fin') return it.note === 'à écrire' ? { to: null } : { to: '@fin' };
-  if (w === 'retour') return { to: '@retour' };
-  if (w === 'va') return { to: '#' + cleanLabel(restOf(it.text)) };
+  const w = firstWord(it.text), m = /^\+\s+(.+)$/.exec(it.note || ''), also = m ? { also: m[1].trim().split(/\s+/).map(x => '#' + cleanLabel(x)) } : {};
+  if (w === 'fin') return it.note === 'à écrire' || it.note === 'fin du bruit' ? { to: null } : { to: '@fin', ...also };
+  if (w === 'retour') return { to: '@retour', ...also };
+  if (w === 'va') return { to: '#' + cleanLabel(restOf(it.text)), ...also };
   return null;
 }
 /** Cible de « tout ce qui suit » : un nœud neuf, ou directement la destination. */
@@ -535,14 +564,14 @@ function fill(ctx, n, items, cont) {
     const it = items[i];
     if (it.comment) { mergeNote(n.lines, simple(ctx, it)); continue; }
     const w = firstWord(it.text), t = terminator(it);
-    if (t) { n.to = t.to; return; }
+    if (t) { Object.assign(n, t); return; }
     if (!isBlock(it)) { n.lines.push(simple(ctx, it)); continue; }
     if (w === 'choix' || w === 'bulles') {
       const rest = items.slice(i + 1);
       if (rest.every(r => r.comment)) pushNotes(n.lines, rest);
       const after = target(ctx, rest, cont, n);
       n.exit = w;
-      if (w === 'bulles') { n.dur = num(restOf(it.text)).replace(/s$/, '').trim(); n.to = after; }
+      if (w === 'bulles') { n.dur = num(restOf(it.text)).replace(/s$/, '').trim(); n.to = after; const e = rest[0] && !rest[0].comment && terminator(rest[0]); if (e && e.also) n.also = e.also; }
       it.kids.forEach(k => {
         if (k.comment) { mergeNote(n.lines, simple(ctx, k)); return; }
         n.branches.push(w === 'choix' ? readOption(ctx, k, after, n) : readBubble(ctx, k, n));
@@ -578,7 +607,7 @@ function fillBranch(ctx, b, items, after, n) {
     const it = items[i];
     if (it.comment) { mergeNote(b.lines, simple(ctx, it)); continue; }
     const t = terminator(it);
-    if (t) { b.to = t.to; return; }
+    if (t) { Object.assign(b, t); return; }
     if (isBlock(it)) { b.to = target(ctx, items.slice(i), after, n); return; }
     b.lines.push(simple(ctx, it));
   }
@@ -609,7 +638,7 @@ function readBubble(ctx, k) {
   for (const it of k.kids) {
     if (it.comment) { mergeNote(b.lines, simple(ctx, it)); continue; }
     const w = firstWord(it.text), t = terminator(it);
-    if (t) { b.to = t.to === null ? '@fin' : t.to; break; }
+    if (t) { Object.assign(b, t); if (!b.to) b.to = '@fin'; break; }
     if (w === 'sortie') { b.to = '@suite'; break; }
     if (w === 'sinon' && b.lines.length && b.lines[b.lines.length-1].t === 'raw') { b.lines[b.lines.length-1].text += '\n' + blockText(it, ctx.src); continue; }
     b.lines.push(simple(ctx, it));
@@ -620,16 +649,21 @@ function readBubble(ctx, k) {
 /* ---------- Géométrie et rangement ---------- */
 const G = { W: 240, HEAD: 40, LINE: 23, ROW: 36, PAD: 10, MAXL: 4 };
 const shownLines = n => n.lines.filter(l => l.t !== 'note' || n.lines.length === 1);
-function nodeHeight(n) {
-  const k = shownLines(n).length, l = Math.min(k, G.MAXL) + (k > G.MAXL ? 1 : 0);
-  return G.HEAD + (l ? l * G.LINE + G.PAD : 0) + ports(n).length * G.ROW + 4;
+/** Une carte courte montre ses phrases en entier : nombre de lignes occupées par chacune. L'interface
+    fournit une mesure exacte dans G.measure. */
+G.measure = l => Math.ceil(String(l.text || '').length / 30);
+const lineRows = (n, l) => shownLines(n).length > 2 || l.t !== 'say' ? 1 : Math.max(1, Math.min(7, G.measure(l)));
+function bodyHeight(n) {
+  const ls = shownLines(n), rows = ls.slice(0, G.MAXL).reduce((a, l) => a + lineRows(n, l), 0) + (ls.length > G.MAXL ? 1 : 0);
+  return rows ? rows * G.LINE + G.PAD : 0;
 }
+const nodeHeight = n => G.HEAD + bodyHeight(n) + ports(n).length * G.ROW + 4;
 function portY(n, key) {
-  const k = shownLines(n).length, l = Math.min(k, G.MAXL) + (k > G.MAXL ? 1 : 0);
-  return n.y + G.HEAD + (l ? l * G.LINE + G.PAD : 0) + ports(n).findIndex(q => q.key === key) * G.ROW + G.ROW / 2;
+  return n.y + G.HEAD + bodyHeight(n) + ports(n).findIndex(q => q.key === key) * G.ROW + G.ROW / 2;
 }
 function layout(p, fileId) {
-  const ns = p.nodes.filter(n => n.file === fileId), by = new Map(ns.map(n => [n.id, n]));
+  const all = p.nodes.filter(n => n.file === fileId), thr = threads(p), side = new Set(all.filter(n => thr.has(n.id)));
+  const ns = side.size < all.length ? all.filter(n => !side.has(n)) : all, by = new Map(ns.map(n => [n.id, n]));
   const incoming = new Map(ns.map(n => [n.id, 0]));
   ns.forEach(n => ports(n).forEach(q => { if (by.has(q.to)) incoming.set(q.to, incoming.get(q.to) + 1); }));
   /* Profondeur = plus long chemin, en ignorant les retours en arrière. */
@@ -661,6 +695,30 @@ function layout(p, fileId) {
   });
   const top = Math.min(...ns.map(n => n.y));
   if (ns.length) ns.forEach(n => { n.y += 40 - top; });
+  /* Bruits en parallèle : une piste horizontale par suite de bruits, sous le nœud qui la lance. */
+  const STEP = G.W + 110, id = new Map(all.map(n => [n.id, n])), done = new Set(ns), Q = [...ns].sort((a, b) => a.x - b.x || a.y - b.y);
+  const lane = (first, x, y0) => {
+    const chain = []; let m = first; while (m && side.has(m) && !done.has(m)) { chain.push(m); done.add(m); m = id.get(m.to); }
+    const x1 = x + chain.length * STEP - 90; let y = y0;
+    done.forEach(o => { if (!chain.includes(o) && o.x < x1 && o.x + G.W > x - 20) y = Math.max(y, o.y + nodeHeight(o) + 56); });
+    chain.forEach((c, i) => { c.x = x + i * STEP; c.y = Math.round(y); }); Q.push(...chain);
+  };
+  while (Q.length) { const n = Q.shift(), y = n.y + nodeHeight(n) + 56; (n.par || []).forEach(x => { const m = id.get(x); if (m && !done.has(m)) lane(m, n.x, y); }); ports(n).forEach(q => (holder(n, q.key).also || []).forEach(x => { const m = id.get(x); if (m && !done.has(m)) lane(m, n.x + STEP, y); })); }
+  all.forEach(n => { if (!done.has(n)) lane(n, 40, 40); });
+}
+/** « Un nœud par phrase » : chaque réplique, narration ou message prend son propre nœud. Renvoie les nouveaux. */
+const isPhrase = l => l.t === 'say' || l.t === 'tel';
+function splitPhrases(p, n) {
+  const seg = [[]]; let had = false;
+  n.lines.forEach(l => { if (isPhrase(l)) { if (had) seg.push([]); had = true; } seg[seg.length-1].push(l); });
+  if (seg.length < 2) return [];
+  const tail = { exit: n.exit, to: n.to, branches: n.branches, dur: n.dur, also: n.also }, made = []; let prev = n;
+  n.lines = seg[0];
+  seg.slice(1).forEach((ls, i) => {
+    const m = newNode(p, n.file, { x: n.x + (i + 1) * (G.W + 110), y: n.y, lines: ls }); if (n.wall) m.wall = true;
+    p.nodes.splice(p.nodes.indexOf(prev) + 1, 0, m); Object.assign(prev, { exit: 'next', branches: [], to: m.id, dur: '' }); delete prev.also; made.push(m); prev = m;
+  });
+  Object.assign(prev, tail); if (!tail.also) delete prev.also; return made;
 }
 
 /* ---------- Conditions ---------- */
@@ -785,7 +843,7 @@ function renamePlace(p, old, x) {
 }
 function check(p) {
   const out = [], E = (n, msg) => out.push({ lvl: 'err', node: n && n.id, msg }), W = (n, msg) => out.push({ lvl: 'warn', node: n && n.id, msg });
-  const seen = {}, reach = new Set(), labels = new Set(p.nodes.map(n => n.label));
+  const thr = threads(p), seen = {}, reach = new Set(), labels = new Set(p.nodes.map(n => n.label));
   p.nodes.forEach(n => {
     if (seen[n.label]) E(n, 'Le nom technique « ' + n.label + ' » est utilisé deux fois.'); seen[n.label] = 1;
     const cond = (c, what) => { try { parseExpr(c).names.forEach(x => { if (x.startsWith('vu.') && !labels.has(x.slice(3))) W(n, what + ' : aucun nœud ne s\'appelle « ' + x.slice(3) + ' ».'); }); } catch (e) { E(n, what + ' : ' + e.message + '.'); } };
@@ -801,10 +859,11 @@ function check(p) {
       if (n.exit === 'cond' && !b.sinon && !okCond(b.cond)) E(n, 'Condition ' + (i + 1) + ' vide.');
       else if (okCond(b.cond)) cond(b.cond, b.text ? '« ' + b.text + ' »' : 'Condition ' + (i + 1));
     });
+    noisesOf(n).forEach(x => { if (isRef(x)) reach.add(x); else E(n, 'Lance le bruit « ' + x.slice(1) + ' », qui n\'existe pas dans ce projet.'); });
     ports(n).forEach(q => {
       if (isRef(q.to)) reach.add(q.to);
       else if (q.to && q.to[0] === '#') E(n, 'Mène à « ' + q.to.slice(1) + ' », qui n\'existe pas dans ce projet.');
-      else if (!q.to && !(n.exit === 'bulles' && q.b)) W(n, q.b ? 'Suite à écrire après « ' + (q.b.text || q.b.cond || 'sinon') + ' ».' : 'Suite à écrire.');
+      else if (!q.to && !(n.exit === 'bulles' && q.b) && !thr.has(n.id)) W(n, q.b ? 'Suite à écrire après « ' + (q.b.text || q.b.cond || 'sinon') + ' ».' : 'Suite à écrire.');
     });
     eachLines(n, ls => ls.forEach(l => {
       if (l.t === 'say' && !l.text.trim()) W(n, 'Une ligne de texte est vide (elle ne sera pas exportée).');
@@ -823,6 +882,6 @@ function check(p) {
   return out;
 }
 
-root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, TINTS, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, renumber, renameFile, upgradeNames, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS };
+root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, TINTS, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, renumber, renameFile, upgradeNames, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS, holder, holders, addTo, dropFrom, noisesOf, threads, unpar, lineRows, splitPhrases, isPhrase };
 if (typeof module !== 'undefined') module.exports = root.Wall;
 })(typeof window !== 'undefined' ? window : globalThis);

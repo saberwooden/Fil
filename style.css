@@ -142,3 +142,8 @@ pre{margin:0;overflow:auto;background:var(--card2);border-radius:12px;padding:12
 #editor.mur{--c:#8f7fe0}#editor.mur .top{background:var(--card2);background:color-mix(in oklab,var(--c) 30%,var(--card))}
 .murtag{display:flex;align-items:center;gap:8px;color:var(--dim);font-size:14.5px;font-weight:600;padding:2px 0 8px}
 .log .mur,.log .mur .nm,.log .mur .pl{color:var(--dim)}.log .mur .dot{background:var(--dim)!important}.log .mur.tel{background:none;box-shadow:inset 0 0 0 1.5px var(--line)}
+.pv .long{display:-webkit-box;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
+.knob.par{right:auto;left:calc(50% - 26px);top:auto;bottom:-24px;height:44px}.knob.par::before{background:#8f7fe0;box-shadow:0 0 0 1.5px #8f7fe0;width:14px;height:14px}
+#wires .par{stroke:#8f7fe0;stroke-dasharray:7 5}#wires .mid.par circle:not(.hit){stroke:#8f7fe0;stroke-dasharray:none}#wires .mid.par path{stroke:#8f7fe0;stroke-dasharray:none}
+.wvbox{--c:#8f7fe0;margin-top:14px;padding:10px 12px 12px;border-radius:14px;background:var(--card2);background:color-mix(in oklab,var(--c) 13%,var(--card))}.wvbox>span{display:block;font-weight:600;font-size:14.5px;padding-bottom:8px}.chip.wv{--c:#8f7fe0;background:color-mix(in oklab,var(--c) 34%,var(--card))}
+.log .par{margin-left:30px;padding-left:12px;border-left:2.5px solid #8f7fe088;font-size:17px}
