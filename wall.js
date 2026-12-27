@@ -310,11 +310,15 @@ function goto(p, h, thr) {
   return 'va ' + labelOf(p, to) + more;
 }
 const okCond = c => c && c.trim();
-function writeNode(p, n, set) {
+function writeNode(p, n, set, gs) {
   const out = [], thr = (set || threads(p)).has(n.id);
   if (n.pre) out.push(...n.pre.split('\n'));
   out.push('=== ' + n.label);
   if (n.wall) out.push('# @mur');
+  if (gs && n.g) {      // les groupes sont décrits par leur premier nœud
+    const def = g => { if (!g || gs.has(g.id)) return; def(groupOf(p, g.up)); gs.set(g.id, gs.size + 1); out.push('#@groupe ' + gs.get(g.id) + ' ' + Math.round(g.x) + ',' + Math.round(g.y) + (g.up ? ' <' + gs.get(g.up) : '') + ' ' + String(g.name).replace(/\s+/g, ' ').trim()); };
+    def(groupOf(p, n.g)); if (gs.has(n.g)) out.push('# @groupe ' + gs.get(n.g));
+  }
   if (n.par && n.par.length) out.push('# @avec ' + n.par.map(x => labelOf(p, x)).filter(Boolean).join(' '));
   const t = n.trig;
   if (t) {
@@ -368,8 +372,8 @@ function writeNode(p, n, set) {
 function writeFile(p, f) {
   const parts = [];
   if (f.header && f.header.trim()) parts.push(f.header.replace(/\s+$/, ''));
-  const set = threads(p);
-  p.nodes.filter(n => n.file === f.id).forEach(n => parts.push(writeNode(p, n, set)));
+  const set = threads(p), gs = new Map();
+  p.nodes.filter(n => n.file === f.id).forEach(n => parts.push(writeNode(p, n, set, gs)));
   return parts.join('\n\n') + '\n';
 }
 function writeCharacters(p) {
@@ -502,11 +506,15 @@ function importFile(p, path, text) {
     p.nodes.push(s.node);
   });
   const ctx = { p, src, f };
+  p.groups = (p.groups || []).filter(g => g.file !== f.id); const gm = new Map();
+  const grp = k => { if (!gm.has(k)) { const g = { id: 'g' + uid().slice(1), file: f.id, name: 'Groupe ' + k, x: 40, y: 40 }; gm.set(k, g); p.groups.push(g); } return gm.get(k); };
   scenes.forEach((s, i) => {
     const n = s.node; let body = s.body;
     body = body.filter(it => {
       if (it.comment) {
         if (/^#\s*@mur$/.test(it.comment)) { n.wall = true; return false; }
+        const gd = /^#@groupe (\d+) (-?\d+),(-?\d+)(?: <(\d+))?(?: (.*))?$/.exec(it.comment); if (gd) { const g = grp(gd[1]); g.x = +gd[2]; g.y = +gd[3]; if (gd[4] && gd[4] !== gd[1]) g.up = grp(gd[4]).id; if (gd[5]) g.name = gd[5]; return false; }
+        const gn = /^#\s*@groupe (\d+)$/.exec(it.comment); if (gn) { n.g = grp(gn[1]).id; return false; }
         const w = /^#\s*@avec\s+(.+)$/.exec(it.comment); if (w) { n.par = w[1].trim().split(/\s+/).map(x => '#' + cleanLabel(x)); return false; }
         const m = /^#@ (-?\d+),(-?\d+)(?: (.*))?$/.exec(it.comment);
         if (m && n.x === 0 && !n._pos) { n.x = +m[1]; n.y = +m[2]; n._pos = 1; if (m[3]) n.title = m[3]; return false; }
@@ -527,7 +535,7 @@ function importFile(p, path, text) {
     fill(ctx, n, body, scenes[i+1] ? scenes[i+1].node.id : '@fin', n);
   });
   if (!f.name) f.name = guessName(p, f);
-  resolveRefs(p);
+  resolveRefs(p); pruneGroups(p);
   if (!placed) layout(p, f.id);
   return { kind: 'story', file: f.id, nodes: p.nodes.filter(n => n.file === f.id).length };
 }
@@ -655,14 +663,101 @@ G.measure = l => Math.ceil(String(l.text || '').length / 30);
 const lineRows = (n, l) => shownLines(n).length > 2 || l.t !== 'say' ? 1 : Math.max(1, Math.min(7, G.measure(l)));
 function bodyHeight(n) {
   const ls = shownLines(n), rows = ls.slice(0, G.MAXL).reduce((a, l) => a + lineRows(n, l), 0) + (ls.length > G.MAXL ? 1 : 0);
-  return rows ? rows * G.LINE + G.PAD : 0;
+  return n.H || (rows ? rows * G.LINE + G.PAD : 0);
 }
 const nodeHeight = n => G.HEAD + bodyHeight(n) + ports(n).length * G.ROW + 4;
 function portY(n, key) {
   return n.y + G.HEAD + bodyHeight(n) + ports(n).findIndex(q => q.key === key) * G.ROW + G.ROW / 2;
 }
-function layout(p, fileId) {
-  const all = p.nodes.filter(n => n.file === fileId), thr = threads(p), side = new Set(all.filter(n => thr.has(n.id)));
+/* ---------- Groupes ----------
+   p.groups = [{ id, file, name, x, y, up }] ; un nœud y entre par n.g, un groupe dans un autre par g.up.
+   Un « niveau » est ce qu'on voit d'un coup : '' pour le chapitre, sinon l'identifiant d'un groupe. */
+const STEP = G.W + 110, GBODY = 2 * G.LINE + G.PAD;
+const groupOf = (p, id) => (p.groups || []).find(g => g.id === id);
+const upOf = o => (o.lines ? o.g : o.up) || '';
+const setUp = (o, v) => { const k = o.lines ? 'g' : 'up'; if (v) o[k] = v; else delete o[k]; };
+/** Ce qui représente un nœud (ou un groupe) à un niveau : lui-même, le groupe qui le contient, ou null s'il est ailleurs. */
+function repOf(p, o, lvl) { for (let i = 0; o && i < 60; i++) { const u = upOf(o); if (u === lvl) return o; if (!u) return null; o = groupOf(p, u); } return null; }
+const isIn = (p, o, gid) => { for (let i = 0; o && i < 60; i++) { const u = upOf(o); if (u === gid) return true; if (!u) return false; o = groupOf(p, u); } return false; };
+const members = (p, g) => p.nodes.filter(n => isIn(p, n, g.id));
+const peers = (p, fileId, lvl) => [...p.nodes, ...(p.groups || [])].filter(o => o.file === fileId && upOf(o) === lvl);
+/** Sorties d'un groupe : une par destination extérieure, une par fil encore à écrire. */
+function exits(p, g, thr) {
+  const ms = members(p, g), set = new Set(ms.map(n => n.id)), at = new Map(), out = []; let more = 0, open = 0;
+  ms.forEach(n => ports(n).forEach(q => {
+    const to = q.to, b = q.b; if (to && (to[0] === '@' || set.has(to))) return;
+    if (!to && (thr.has(n.id) || (b && n.exit === 'bulles'))) return;
+    const e = { to: to || null, src: [{ n: n.id, key: q.key }], label: b ? b.text || (b.sinon ? 'Sinon' : b.cond) || '' : '', b: n.exit === 'choix' ? b : null };
+    if (to) { const o = at.get(to); if (o) { o.src.push(e.src[0]); o.label = ''; o.b = null; return; } at.set(to, e); } else if (++open > 4) { more++; return; }
+    out.push(e);
+  }));
+  if (more) out.push({ to: null, src: [], more });
+  if (!out.length) out.push({ to: '@fin', src: [], wall: ms.length > 0 && ms.every(n => thr.has(n.id)) });
+  return out;
+}
+const itemHeight = (p, o, thr) => o.lines ? nodeHeight(o) : G.HEAD + GBODY + exits(p, o, thr || threads(p)).length * G.ROW + 4;
+/** Par où on entre dans un groupe. */
+function entryOf(p, g) {
+  const ms = members(p, g), set = new Set(ms.map(n => n.id)), from = inn => { const s = new Set(); p.nodes.forEach(n => { if (set.has(n.id) === inn) [...ports(n).map(q => q.to), ...noisesOf(n)].forEach(x => { if (x !== n.id) s.add(x); }); }); return s; };
+  const a = from(false), b = from(true); return ms.find(n => n.trig && n.trig.debut) || ms.find(n => a.has(n.id)) || ms.find(n => !b.has(n.id)) || ms[0] || null;
+}
+/** Un niveau sous forme de nœuds simples, groupes compris, avec des liens ramenés à ce niveau. */
+function level(p, fileId, lvl) {
+  const thr = threads(p), by = new Map(p.nodes.map(n => [n.id, n])), first = new Map(), out = [], T = new Set();
+  const ref = (to, me) => { const n = to && by.get(to), o = n && n.file === fileId && repOf(p, n, lvl); return o && o.id !== me ? o.id : null; };
+  const refs = (l, me) => [...new Set((l || []).map(x => ref(x, me)).filter(Boolean))];
+  p.nodes.forEach((n, i) => { const o = n.file === fileId && repOf(p, n, lvl); if (o && !first.has(o.id)) first.set(o.id, i); });
+  peers(p, fileId, lvl).forEach(o => {
+    if (o.lines) { if (thr.has(o.id)) T.add(o.id); out.push({ ...o, src: o, to: ref(o.to), par: refs(o.par), also: refs(o.also), branches: o.branches.map(b => ({ ...b, to: ref(b.to), also: refs(b.also) })) }); return; }
+    const ms = members(p, o); if (ms.length && ms.every(n => thr.has(n.id))) T.add(o.id);
+    out.push({ id: o.id, src: o, x: o.x, y: o.y, H: GBODY, lines: [], exit: 'choix', to: null, trig: ms.some(n => n.trig && n.trig.debut) ? { debut: true } : null, par: refs(ms.flatMap(noisesOf), o.id), branches: exits(p, o, thr).map((e, i) => ({ id: 'x' + i, to: ref(e.to, o.id), lines: [] })) });
+  });
+  const k = o => first.has(o.id) ? first.get(o.id) : 1e9; out.sort((a, b) => k(a) - k(b)); return { items: out, thr: T };
+}
+/** Descend un élément jusqu'à ce qu'il ne recouvre plus rien. */
+function settle(p, o) {
+  const thr = threads(p), ps = peers(p, o.file, upOf(o)).filter(m => m !== o).map(m => ({ m, h: itemHeight(p, m, thr) })), h = itemHeight(p, o, thr);
+  for (let k = 0; k < 80; k++) { const t = ps.find(({ m, h: mh }) => m.x < o.x + G.W + 20 && m.x + G.W + 20 > o.x && m.y < o.y + h + 20 && m.y + mh + 20 > o.y); if (!t) return; o.y = t.m.y + t.h + 30; }
+}
+/** Ferme une série dans un groupe. Les bruits lancés seulement par elle la suivent. */
+function makeGroup(p, fileId, lvl, ids, name) {
+  const { items, thr } = level(p, fileId, lvl), set = new Set(ids), kids = i => [...ports(i).map(q => q.to), ...noisesOf(i)];
+  for (let go = true; go;) { go = false; items.forEach(i => { if (set.has(i.id) || !thr.has(i.id)) return; const by = items.filter(o => o !== i && kids(o).includes(i.id)); if (by.length && by.every(o => set.has(o.id))) { set.add(i.id); go = true; } }); }
+  const inn = items.filter(i => set.has(i.id)).map(i => i.src); if (!inn.length) return null;
+  const x0 = Math.min(...inn.map(o => o.x)), y0 = Math.min(...inn.map(o => o.y)), x1 = Math.max(...inn.map(o => o.x)), lead = inn.find(o => o.x === x0);
+  const g = { id: 'g' + uid().slice(1), file: fileId, name, x: x0, y: lead.y }; if (lvl) g.up = lvl;
+  const rest = peers(p, fileId, lvl).filter(o => !inn.includes(o) && o.x > x1).sort((a, b) => a.x - b.x || a.y - b.y);
+  (p.groups = p.groups || []).push(g);
+  inn.forEach(o => { setUp(o, g.id); o.x += 40 - x0; o.y += 40 - y0; }); rest.forEach(o => { o.x -= x1 - x0; });
+  settle(p, g); rest.forEach(o => settle(p, o)); return g;
+}
+/** Rouvre un groupe : son contenu revient à sa place. */
+function dissolve(p, g) {
+  const lvl = upOf(g), inn = peers(p, g.file, g.id), rest = peers(p, g.file, lvl).filter(o => o !== g).sort((a, b) => a.x - b.x || a.y - b.y);
+  p.groups = p.groups.filter(x => x !== g); if (!inn.length) return;
+  const x0 = Math.min(...inn.map(o => o.x)), x1 = Math.max(...inn.map(o => o.x)), lead = inn.find(o => o.x === x0), y0 = lead.y;
+  rest.forEach(o => { if (o.x > g.x + G.W / 2) o.x += x1 - x0; }); inn.forEach(o => { setUp(o, lvl); o.x += g.x - x0; o.y += g.y - y0; }); rest.forEach(o => settle(p, o));
+}
+/** Range un nœud ou un groupe dans un groupe, à droite de ce qui y mène. */
+function moveInto(p, o, gid) {
+  const inn = peers(p, o.file, gid).filter(m => m !== o), ids = o.lines ? [o.id] : members(p, o).map(n => n.id), from = p.nodes.find(n => !ids.includes(n.id) && isIn(p, n, gid) && ports(n).some(q => ids.includes(q.to)));
+  const a = (from && repOf(p, from, gid)) || inn.sort((x, y) => y.x - x.x)[0]; setUp(o, gid); o.x = a ? a.x + STEP : 40; o.y = a ? a.y : 40; settle(p, o);
+}
+function moveOut(p, o) { const g = groupOf(p, upOf(o)); if (!g) return; setUp(o, upOf(g)); o.x = g.x + STEP; o.y = g.y; settle(p, o); }
+/** Retire les groupes vides (sauf `keep` et ce qui le contient) et les appartenances perdues. */
+function pruneGroups(p, keep) {
+  if (!p.groups) return; const fix = o => { const g = groupOf(p, upOf(o)); if (upOf(o) && (!g || g.file !== o.file || g === o)) setUp(o, ''); };
+  p.nodes.forEach(fix); p.groups.forEach(fix);
+  const k = keep && groupOf(p, keep); p.groups = p.groups.filter(g => g === k || (k && isIn(p, k, g.id)) || p.nodes.some(n => isIn(p, n, g.id)));
+  p.groups.forEach(fix); if (!p.groups.length) delete p.groups;
+}
+/** Range un niveau ; sans niveau, tout le chapitre et ses groupes. */
+function layout(p, fileId, lvl) {
+  if (lvl === undefined) return ['', ...(p.groups || []).filter(g => g.file === fileId).map(g => g.id)].forEach(l => layout(p, fileId, l));
+  const { items, thr } = level(p, fileId, lvl); place(items, thr); items.forEach(i => { i.src.x = i.x; i.src.y = i.y; });
+}
+function place(all, thr) {
+  const side = new Set(all.filter(n => thr.has(n.id)));
   const ns = side.size < all.length ? all.filter(n => !side.has(n)) : all, by = new Map(ns.map(n => [n.id, n]));
   const incoming = new Map(ns.map(n => [n.id, 0]));
   ns.forEach(n => ports(n).forEach(q => { if (by.has(q.to)) incoming.set(q.to, incoming.get(q.to) + 1); }));
@@ -696,7 +791,7 @@ function layout(p, fileId) {
   const top = Math.min(...ns.map(n => n.y));
   if (ns.length) ns.forEach(n => { n.y += 40 - top; });
   /* Bruits en parallèle : une piste horizontale par suite de bruits, sous le nœud qui la lance. */
-  const STEP = G.W + 110, id = new Map(all.map(n => [n.id, n])), done = new Set(ns), Q = [...ns].sort((a, b) => a.x - b.x || a.y - b.y);
+  const id = new Map(all.map(n => [n.id, n])), done = new Set(ns), Q = [...ns].sort((a, b) => a.x - b.x || a.y - b.y);
   const lane = (first, x, y0) => {
     const chain = []; let m = first; while (m && side.has(m) && !done.has(m)) { chain.push(m); done.add(m); m = id.get(m.to); }
     const x1 = x + chain.length * STEP - 90; let y = y0;
@@ -715,7 +810,7 @@ function splitPhrases(p, n) {
   const tail = { exit: n.exit, to: n.to, branches: n.branches, dur: n.dur, also: n.also }, made = []; let prev = n;
   n.lines = seg[0];
   seg.slice(1).forEach((ls, i) => {
-    const m = newNode(p, n.file, { x: n.x + (i + 1) * (G.W + 110), y: n.y, lines: ls }); if (n.wall) m.wall = true;
+    const m = newNode(p, n.file, { x: n.x + (i + 1) * (G.W + 110), y: n.y, lines: ls }); if (n.wall) m.wall = true; if (n.g) m.g = n.g;
     p.nodes.splice(p.nodes.indexOf(prev) + 1, 0, m); Object.assign(prev, { exit: 'next', branches: [], to: m.id, dur: '' }); delete prev.also; made.push(m); prev = m;
   });
   Object.assign(prev, tail); if (!tail.also) delete prev.also; return made;
@@ -882,6 +977,6 @@ function check(p) {
   return out;
 }
 
-root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, TINTS, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, renumber, renameFile, upgradeNames, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS, holder, holders, addTo, dropFrom, noisesOf, threads, unpar, lineRows, splitPhrases, isPhrase };
+root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, TINTS, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, renumber, renameFile, upgradeNames, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS, holder, holders, addTo, dropFrom, noisesOf, threads, unpar, lineRows, splitPhrases, isPhrase, groupOf, upOf, repOf, isIn, members, peers, exits, itemHeight, entryOf, level, settle, makeGroup, dissolve, moveInto, moveOut, pruneGroups, STEP, GBODY };
 if (typeof module !== 'undefined') module.exports = root.Wall;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -17,7 +17,7 @@ const ICON = {
   pin: 'M12 21c-4-5-6-8-6-11a6 6 0 0 1 12 0c0 3-2 6-6 11zM12 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z',
   find: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4.5 4.5', go: 'M5 12h14M13 6l6 6-6 6', trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', up: 'M12 19V5M6 11l6-6 6 6', dn: 'M12 5v14M6 13l6 6 6-6',
   link: 'M9 15 15 9M10.5 6.5l2-2a4.5 4.5 0 0 1 6.5 6.5l-2 2M13.5 17.5l-2 2A4.5 4.5 0 0 1 5 13l2-2', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', x: 'M6 6l12 12M18 6 6 18', stop: 'M6 6h12v12H6z', cut: 'M6 6l12 12M8 8a2.5 2.5 0 1 1-3.5-3.5A2.5 2.5 0 0 1 8 8zM8 16a2.5 2.5 0 1 0-3.5 3.5A2.5 2.5 0 0 0 8 16zM18 6 8 16', loop: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5',
-  fork: 'M4 12h6M10 12c4 0 3-6 9-6M10 12c4 0 3 6 9 6', cond: 'M12 4l8 8-8 8-8-8zM12 9v3.5M12 15.5h.01', bub: 'M4 11a7 6 0 0 1 14 0 7 6 0 0 1-10 5l-3 1 .7-2.6A6 6 0 0 1 4 11M19 18.5h.01M21 21h.01', text: 'M5 6h14M5 11h14M5 16h8',
+  fork: 'M4 12h6M10 12c4 0 3-6 9-6M10 12c4 0 3 6 9 6', cond: 'M12 4l8 8-8 8-8-8zM12 9v3.5M12 15.5h.01', bub: 'M4 11a7 6 0 0 1 14 0 7 6 0 0 1-10 5l-3 1 .7-2.6A6 6 0 0 1 4 11M19 18.5h.01M21 21h.01', text: 'M5 6h14M5 11h14M5 16h8', box: 'M4 8.5h16V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM6 5.5h12M8 2.5h8',
 };
 function icon(n) { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(NS, 'path'); p.setAttribute('d', ICON[n]); if (n === 'more' || n === 'list') p.setAttribute('stroke-width', '2.6'); s.append(p); return s; }
 let toastT; function toast(m, act, fn) {
@@ -49,7 +49,7 @@ async function newest(k, ok) {
   return [a, b].filter(x => x && ok(x)).sort((x, y) => (y.updated || 0) - (x.updated || 0))[0] || null;
 }
 const isProject = x => Array.isArray(x.nodes) && Array.isArray(x.files) && x.files.length > 0;
-function adopt(p) { P = p; W.upgradeNames(P); W.tintPlaces(P); last = JSON.stringify({ ...P, updated: 0 }); undo = []; redo = []; fileId = P.files[0].id; openId = null; play = null; follow = null; $('#editor').hidden = true; }
+function adopt(p) { P = p; W.upgradeNames(P); W.tintPlaces(P); last = JSON.stringify({ ...P, updated: 0 }); undo = []; redo = []; fileId = P.files[0].id; openId = null; play = null; follow = null; gid = ''; sel = null; $('#editor').hidden = true; }
 async function switchTo(id) {
   if (softT) commit();
   const p = await newest(pkey(id), isProject); if (!p) { toast('Projet introuvable'); return false; }
@@ -81,7 +81,7 @@ function projects() {
 /** À appeler après chaque changement. `soft` : frappe au clavier, regroupée. */
 let softT = 0;
 function commit(soft) {
-  W.tintPlaces(P);
+  W.tintPlaces(P); if (!soft) W.pruneGroups(P, view === 'plan' ? gid : '');
   if (soft) { clearTimeout(softT); softT = setTimeout(() => { softT = 0; commit(); }, 450); return; }
   clearTimeout(softT); softT = 0;
   const probe = JSON.stringify({ ...P, updated: 0 });
@@ -96,10 +96,11 @@ function restore(from, to) {
   if (!from.length) return;
   to.push(last); last = from.pop(); P = JSON.parse(last); P.updated = Date.now(); store(JSON.stringify(P));
   if (!P.files.some(f => f.id === fileId)) fileId = P.files[0].id;
+  const lost = gid && (!group(gid) || group(gid).file !== fileId); if (lost) { gid = ''; sel = null; }
   if (openId && !node(openId)) closeEditor(); else if (openId) drawEditor();
-  paint();
+  paint(); if (view === 'plan' && !openId && (gid || lost)) { buildPlan(); if (lost) home(); }
 }
-function setProject(p) { P = p; W.upgradeNames(P); last = ''; undo = []; redo = []; play = null; fileId = P.files[0].id; openId = null; $('#editor').hidden = true; commit(); saveIdx(); home(); }
+function setProject(p) { P = p; W.upgradeNames(P); last = ''; undo = []; redo = []; play = null; fileId = P.files[0].id; openId = null; gid = ''; sel = null; $('#editor').hidden = true; commit(); saveIdx(); home(); }
 addEventListener('pagehide', () => { if (softT) commit(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && softT) commit(); });
 
@@ -167,8 +168,23 @@ function pickNode(ttl, ok, except) {
   };
 }
 let stage, world, wires, bricks;
+/* Niveau affiché : '' pour le chapitre, sinon le groupe dans lequel on est entré. */
+let gid = '', sel = null; const cams = {};
+const group = id => W.groupOf(P, id), item = id => node(id) || group(id), rep = n => W.repOf(P, n, gid), hOf = o => W.itemHeight(P, o, planThr);
+const lvlOf = n => !openId && view === 'plan' && n.file === fileId && rep(n) ? gid : n.g || '';      // un nœud créé depuis le plan se pose au niveau affiché
+const inLvl = (o, lvl) => { if (lvl) o.g = lvl; return o; };
+function setLevel(l) { if (l === gid) return false; cams[fileId + gid] = { ...cam }; gid = l; sel = null; return true; }
+function enter(id) { setLevel(id); buildPlan(); home(); }
+function leave() { const g = group(gid); setLevel(g ? W.upOf(g) : ''); commit(); buildPlan(); const c = cams[fileId + gid]; if (c) { cam = c; applyCam(); } else if (g) goTo(g); else home(); }
+/** Sortie d'une carte du plan, en coordonnées du plan ; pour un groupe, la ligne qui contient cette sortie. */
+const exitOf = (g, n, key) => W.exits(P, g, planThr).findIndex(e => e.src.some(s => s.n === n.id && s.key === key));
+function portPoint(n, key) { const o = lvlOf(n) === gid && rep(n); return !o || o === n ? { x: n.x + G.W, y: W.portY(n, key) } : { x: o.x + G.W, y: o.y + G.HEAD + W.GBODY + Math.max(0, exitOf(o, n, key)) * G.ROW + G.ROW / 2 }; }
+/** Sorties réunies sur la même ligne d'un groupe : elles bougent ensemble. */
+function twins(n, key) { const o = !openId && view === 'plan' && rep(n); if (!o || o === n) return [{ n, key }]; const e = W.exits(P, o, planThr)[exitOf(o, n, key)]; return e ? e.src.map(s => ({ n: node(s.n), key: s.key })) : [{ n, key }]; }
+/** Décale vers la droite ce qui suit x sur un niveau. */
+const shift = (f, lvl, x, dx, not) => W.peers(P, f, lvl).forEach(o => { if (o !== not && o.x > x) o.x += dx; });
 function buildPlan() {
-  const f = file(fileId);
+  const f = file(fileId), g = group(gid); if (!g || g.file !== fileId) gid = '';
   bricks = document.createElementNS(NS, 'svg'); bricks.id = 'bricks';
   bricks.innerHTML = '<defs><pattern id="bp" width="96" height="64" patternUnits="userSpaceOnUse"><path d="M0 .5H96M0 32.5H96M24.5 0V32M72.5 32V64" stroke-width="1.5"/></pattern></defs><rect width="100%" height="100%" fill="url(#bp)"/>';
   wires = document.createElementNS(NS, 'svg'); wires.id = 'wires';
@@ -176,7 +192,8 @@ function buildPlan() {
   stage = h('div', { id: 'stage' }, bricks, world);
   const v = $('#view'); v.replaceChildren(stage,
     h('div.bar', null,
-      h('button.pill.ch', { onclick: chapters, 'aria-label': 'Changer de chapitre' }, h('span', null, fname(f)), icon('down')),
+      gid ? h('div.pill.ing', null, h('button', { onclick: leave, 'aria-label': 'Sortir du groupe' }, icon('back')), h('button.gn', { onclick: () => groupMenu(group(gid), true), 'aria-label': 'Options du groupe' }, h('span', null, h('small', null, W.upOf(g) ? group(W.upOf(g)).name : fname(f)), h('b', null, g.name)), icon('down')))
+        : h('button.pill.ch', { onclick: chapters, 'aria-label': 'Changer de chapitre' }, h('span', null, fname(f)), icon('down')),
       h('div.grow'),
       h('div.pill', null,
         h('button', { onclick: findSheet, 'aria-label': 'Chercher un nœud' }, icon('find')),
@@ -184,7 +201,7 @@ function buildPlan() {
         h('button', { id: 'br', onclick: () => restore(redo, undo), 'aria-label': 'Rétablir' }, icon('redo')))),
     h('div.pill.zoom', null,
       h('button', { onclick: fit, 'aria-label': 'Tout voir' }, icon('fit')),
-      h('button', { onclick: () => { W.layout(P, fileId); commit(); home(); toast('Nœuds rangés'); }, 'aria-label': 'Ranger les nœuds' }, icon('tidy'))),
+      h('button', { onclick: () => { W.layout(P, fileId, gid); commit(); home(); toast('Nœuds rangés'); }, 'aria-label': 'Ranger les nœuds' }, icon('tidy'))),
     h('div', { id: 'bin', hidden: true }, icon('trash'), 'Supprimer'),
     h('button', { id: 'fab', onclick: () => { const r = stage.getBoundingClientRect(); addMenu(toWorld(r.width / 2, r.height / 2), true); }, 'aria-label': 'Ajouter un nœud' }, icon('plus')));
   gestures(); drawPlan();
@@ -211,9 +228,9 @@ function applyCam() {
 }
 function fit() {
   if (view !== 'plan' || !stage) return;
-  const ns = P.nodes.filter(n => n.file === fileId), r = stage.getBoundingClientRect();
+  const ns = W.peers(P, fileId, gid), r = stage.getBoundingClientRect();
   if (!ns.length) { cam = { x: 20, y: 90, z: 1 }; return applyCam(); }
-  const x0 = Math.min(...ns.map(n => n.x)), y0 = Math.min(...ns.map(n => n.y)), x1 = Math.max(...ns.map(n => n.x + G.W + 130)), y1 = Math.max(...ns.map(n => n.y + W.nodeHeight(n)));
+  const x0 = Math.min(...ns.map(n => n.x)) - (gid ? 130 : 0), y0 = Math.min(...ns.map(n => n.y)), x1 = Math.max(...ns.map(n => n.x + G.W + 130)), y1 = Math.max(...ns.map(n => n.y + hOf(n)));
   const top = 80, z = Math.min(1, Math.max(.16, Math.min((r.width - 30) / (x1 - x0), (r.height - top - 90) / (y1 - y0))));
   cam = { z, x: (r.width - (x1 - x0) * z) / 2 - x0 * z, y: top + Math.max(0, (r.height - top - 90 - (y1 - y0) * z) / 2) - y0 * z };
   applyCam();
@@ -221,11 +238,11 @@ function fit() {
 /** Vue d'arrivée : tout le chapitre s'il reste lisible, sinon son premier nœud. */
 function home() {
   fit(); if (view !== 'plan' || cam.z >= .55) return;
-  const ns = P.nodes.filter(n => n.file === fileId), n = ns.find(x => x.trig && x.trig.debut) || ns[0];
-  if (n) { cam.z = .8; cam.x = 24 - n.x * .8; cam.y = 96 - n.y * .8; applyCam(); }
+  const ns = W.peers(P, fileId, gid), a = gid ? W.entryOf(P, group(gid)) : P.nodes.find(x => x.file === fileId && x.trig && x.trig.debut), n = (a && rep(a)) || ns[0];
+  if (n) { cam.z = .8; cam.x = (gid ? 124 : 24) - n.x * .8; cam.y = 96 - n.y * .8; applyCam(); }
 }
 function goTo(n) {
-  if (n.file !== fileId) { fileId = n.file; if (view === 'plan') buildPlan(); }
+  if (n.file !== fileId || W.upOf(n) !== gid) { setLevel(W.upOf(n)); fileId = n.file; if (view === 'plan') buildPlan(); }
   if (view !== 'plan') return;
   const r = stage.getBoundingClientRect(); cam.z = Math.max(cam.z, .8);
   cam.x = r.width / 2 - (n.x + G.W / 2 + 20) * cam.z; cam.y = Math.max(90, r.height * .3) - n.y * cam.z; applyCam();
@@ -234,17 +251,22 @@ function drawPlan() {
   if (view !== 'plan' || !world) return;
   const bad = new Set(W.check(P).filter(e => e.lvl === 'err').map(e => e.node));
   world.querySelectorAll('.card').forEach(e => e.remove());
-  const ns = P.nodes.filter(n => n.file === fileId); planThr = W.threads(P);
+  planThr = W.threads(P); const ns = W.peers(P, fileId, gid), from = new Map(); if (sel) sel.forEach(id => { if (!ns.some(o => o.id === id)) sel.delete(id); });
+  if (gid) P.nodes.forEach(m => { if (rep(m)) return; [...W.ports(m).map(q => q.to), ...W.noisesOf(m)].forEach(x => { const t = node(x), o = t && t.file === fileId && rep(t); if (o) from.set(o.id, [...new Set([...(from.get(o.id) || []), m])]); }); });
   const fol = follow && new Set(followed().map(n => n.id));
-  ns.forEach(n => { const e = cardEl(n, bad.has(n.id)); if (fol && !fol.has(n.id)) e.classList.add('dim'); if (follow && n.id === followAt) e.classList.add('at'); world.append(e); });
-  drawFollow();
+  ns.forEach(n => {
+    const ms = n.lines ? [n] : W.members(P, n), e = n.lines ? cardEl(n, bad.has(n.id)) : groupEl(n, ms, ms.some(m => bad.has(m.id))), src = from.get(n.id);
+    if (src) e.append(h('div.src', { 'data-src': src[0].id }, '← ' + title(src[0]) + (src.length > 1 ? ' +' + (src.length - 1) : '')));
+    if (sel && sel.has(n.id)) e.classList.add('sel');
+    if (fol && !ms.some(m => fol.has(m.id))) e.classList.add('dim'); if (follow && n.id === followAt) e.classList.add('at'); world.append(e); });
+  drawFollow(); selBar();
   $('.empty')?.remove();
   if (!ns.length) $('#view').append(h('div.empty', null,
-    h('h1', null, P.nodes.length ? 'Chapitre vide' : 'Commence ton histoire'),
+    h('h1', null, gid ? 'Groupe vide' : P.nodes.length ? 'Chapitre vide' : 'Commence ton histoire'),
     h('p.dim', null, 'Un nœud, c\'est un bout de scène. Relie-les pour créer les branches.'),
     isIOS && !standalone && !inClaude && h('div.tip', null, 'Installe d\'abord l\'app : bouton Partager de Safari, puis « Sur l\'écran d\'accueil ». Ce que tu écris ici, dans Safari, ne suivra pas dans l\'app installée.'),
     h('button.btn', { onclick: () => addNode({ x: 40, y: 40 }, 'next', true) }, icon('plus'), 'Créer le premier nœud'),
-    h('button.btn.alt', { onclick: () => { view = 'export'; paint(true); } }, 'Importer des .wall ou une sauvegarde'),
+    !gid && h('button.btn.alt', { onclick: () => { view = 'export'; paint(true); } }, 'Importer des .wall ou une sauvegarde'),
     !P.nodes.length && h('button.btn.alt', { onclick: () => openExample() }, 'Voir l\'exemple')));
   $('#bu').disabled = !undo.length; $('#br').disabled = !redo.length;
   drawWires(); applyCam();
@@ -262,12 +284,27 @@ function cardEl(n, bad) {
       else if (!to) stub = b && n.exit === 'bulles' ? h('div.stub', null, 'revient') : h('div.stub.todo', null, 'à écrire');
       else if (to[0] === '@') stub = h('div.stub', null, { '@fin': 'Fin', '@retour': 'Retour', '@suite': 'sortie' }[to]);
       else if (to[0] === '#') stub = h('div.stub.err', null, to.slice(1));
+      else if (node(to) && node(to).file === n.file && !rep(node(to))) stub = h('div.stub', null, '→ ' + title(node(to)));
       else if (node(to) && node(to).file !== n.file) stub = h('div.stub', null, fname(file(node(to).file)) + ' · ' + title(node(to)));
       const hue = b && (n.exit === 'bulles' ? b.color !== 'gris' && W.BUBBLES[b.color] : n.exit === 'choix' && b.tint && W.TINTS[b.tint]);
       return h('div.prt' + (hue ? '.hue' : ''), { 'data-port': q.key, style: hue ? '--c:' + hue : null },
         h('span', null, !b ? (n.exit === 'bulles' ? h('i', { style: 'font-style:normal;color:var(--dim)' }, 'Après les bulles' + (n.dur ? ' (' + n.dur + ' s)' : '')) : h('i', { style: 'font-style:normal;color:var(--dim)' }, 'Suite')) : n.exit === 'cond' ? (b.sinon ? 'Sinon' : 'Si ' + (b.cond || '…')) : b.text || '…'),
         m ? h('em', null, m + (m > 1 ? ' effets' : ' effet')) : null, stub, h('div.knob', { 'data-knob': q.key }));
     }), planThr.has(n.id) ? null : h('div.knob.par', { 'data-knob': '@par', 'aria-label': 'Bruits en même temps' }));
+}
+/** Carte d'un groupe : ce qu'il contient, puis une ligne par sortie. */
+function groupEl(g, ms, bad) {
+  const nc = ms.filter(n => n.exit === 'choix').length, first = W.entryOf(P, g), start = ms.some(n => n.trig && n.trig.debut);
+  return h('div.card.grp' + (start ? '.start' : '') + (ms.length && ms.every(n => n.wall) ? '.mur' : ''), { 'data-id': g.id, style: `left:${g.x}px;top:${g.y}px` },
+    h('div.hd', null, icon('box'), h('span', null, g.name), bad && h('i.bad')),
+    h('div.pv', null, h('div', null, h('b', null, ms.length + (ms.length > 1 ? ' nœuds' : ' nœud') + (nc ? ' · ' + nc + ' choix' : ''))), h('div', null, h('i', null, first ? snippet(first) || title(first) : 'Vide'))),
+    W.exits(P, g, planThr).map((e, _, all) => {
+      if (e.more) return h('div.prt', null, h('span.dim', null, '+ ' + e.more + ' autres à écrire'));
+      if (!e.src.length) return h('div.prt', null, h('span.dim', null, e.wall ? 'Fin du bruit' : 'Fin'));
+      const t = e.to && node(e.to), hue = e.b && e.b.tint && W.TINTS[e.b.tint];
+      const stub = !e.to ? h('div.stub.todo', null, 'à écrire') : !t ? h('div.stub.err', null, e.to.slice(1)) : t.file !== fileId ? h('div.stub', null, fname(file(t.file)) + ' · ' + title(t)) : !rep(t) ? h('div.stub', null, '→ ' + title(t)) : null;
+      return h('div.prt' + (hue ? '.hue' : ''), { 'data-port': e.src[0].key, 'data-n': e.src[0].n, style: hue ? '--c:' + hue : null }, h('span' + (e.label ? '' : '.dim'), null, e.label || (all.length > 1 && e.src.length === 1 ? title(node(e.src[0].n)) : 'Suite')), e.src.length > 1 ? h('em', null, e.src.length + ' fils') : null, stub, h('div.knob', { 'data-knob': e.src[0].key }));
+    }));
 }
 function curve(x1, y1, x2, y2) {
   const back = x2 < x1 + 20, d = back ? Math.min(220, 70 + Math.abs(y2 - y1) * .3 + (x1 - x2) * .15) : Math.max(36, Math.min(160, (x2 - x1) * .5));
@@ -284,27 +321,31 @@ function rail(x1, y1, t) {
   const x = t.x - 20, y2 = t.y + G.HEAD / 2, g = y1 + 24, a = 10; if (y2 < g + 2 * a || Math.abs(x1 - x) < 2 * a) return { ...vcurve(x1, y1, t.x + G.W / 2, t.y) };
   const s = x < x1 ? -1 : 1; return { d: `M${x1} ${y1}V${g - a}q0 ${a} ${s * a} ${a}H${x - s * a}q${s * a} 0 ${s * a} ${a}V${y2 - a}q0 ${a} ${a} ${a}H${t.x}`, mx: x, my: y2 - 20 };
 }
-const parPoint = n => ({ x: n.x + G.W / 2, y: n.y + W.nodeHeight(n) });
+const parPoint = n => ({ x: n.x + G.W / 2, y: n.y + hOf(n) });
 function drawWires() {
   let s = '', m = '';
   const side = (n, key, id, c) => { s += `<path class="w par" d="${c.d}"/>`; m += `<g class="mid par" data-from="${n.id}" data-key="${key}" data-noise="${id}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`; };
+  const wire = (n, key, a, t, hue) => {
+    const c = curve(a.x, a.y, t.x, t.y + G.HEAD / 2); s += `<path class="w" d="${c.d}"${hue ? ` style="stroke:${hue}"` : ''}/>`;
+    m += `<g class="mid" data-from="${n}" data-key="${key}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`;
+  };
+  const tgt = (id, me) => { const t = W.isRef(id) && node(id), o = t && t.file === fileId && rep(t); return o && (o !== me || o.lines) ? o : null; }, twice = new Set();
   P.nodes.forEach(n => {
-    if (n.file !== fileId) return; const a = parPoint(n), tgt = id => { const t = W.isRef(id) && node(id); return t && t.file === fileId ? t : null; };
-    (n.par || []).forEach(id => { const t = tgt(id); if (t) side(n, '@par', id, rail(a.x, a.y, t)); });
-    W.ports(n).forEach(q => (W.holder(n, q.key).also || []).forEach(id => { const t = tgt(id); if (t) side(n, q.key, id, curve(n.x + G.W, W.portY(n, q.key), t.x, t.y + G.HEAD / 2)); }));
+    const o = n.file === fileId && rep(n); if (!o) return; const a = parPoint(o), own = o === n;
+    const noise = (key, id) => { const t = tgt(id, o), k = o.id + '>' + (t && t.id); if (!t || (!own && twice.has(k))) return; if (!own) twice.add(k); side(n, key, id, own && key !== '@par' ? curve(n.x + G.W, W.portY(n, key), t.x, t.y + G.HEAD / 2) : rail(a.x, a.y, t)); };
+    (n.par || []).forEach(id => noise('@par', id));
+    W.ports(n).forEach(q => {
+      (W.holder(n, q.key).also || []).forEach(id => noise(q.key, id));
+      const t = own && tgt(q.to, o); if (t) wire(n.id, q.key, { x: n.x + G.W, y: W.portY(n, q.key) }, t, q.b && (n.exit === 'bulles' ? W.BUBBLES[q.b.color] : n.exit === 'choix' && q.b.tint && W.TINTS[q.b.tint]));
+    });
   });
-  P.nodes.forEach(n => { if (n.file !== fileId) return; W.ports(n).forEach(q => {
-    const t = W.isRef(q.to) && node(q.to); if (!t || t.file !== fileId) return;
-    const c = curve(n.x + G.W, W.portY(n, q.key), t.x, t.y + G.HEAD / 2);
-    const hue = q.b && (n.exit === 'bulles' ? W.BUBBLES[q.b.color] : n.exit === 'choix' && q.b.tint && W.TINTS[q.b.tint]), col = hue ? ` style="stroke:${hue}"` : '';
-    s += `<path class="w" d="${c.d}"${col}/>`;
-    m += `<g class="mid" data-from="${n.id}" data-key="${q.key}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`;
-  }); });
+  W.peers(P, fileId, gid).forEach(g => { if (g.lines) return; W.exits(P, g, planThr).forEach((e, i) => { const t = e.src.length && tgt(e.to, g); if (t) wire(e.src[0].n, e.src[0].key, { x: g.x + G.W, y: g.y + G.HEAD + W.GBODY + i * G.ROW + G.ROW / 2 }, t, e.b && e.b.tint && W.TINTS[e.b.tint]); }); });
   wires.innerHTML = s + m + '<path class="w drag" id="dragw" d=""/>';
 }
 
 function gestures() {
-  const pts = new Map(); let mode = null, st = null, lpT = 0;
+  const pts = new Map(); let mode = null, st = null, lpT = 0, tapG = null, tapT = 0;
+  const overGrp = e => { const c = st.card && document.elementsFromPoint(e.clientX, e.clientY).map(x => x.closest && x.closest('.card')).find(x => x && x !== st.card); return c && c.classList.contains('grp') ? c : null; };
   const at = e => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   const stopLP = () => { clearTimeout(lpT); lpT = 0; };
   const bin = $('#bin'), overBin = e => { const b = bin.getBoundingClientRect(); return e.clientX > b.left - 14 && e.clientX < b.right + 14 && e.clientY > b.top - 14; };
@@ -318,11 +359,13 @@ function gestures() {
     }
     if (pts.size > 2) return;
     const card = e.target.closest('.card'), knob = e.target.closest('[data-knob]'), hd = e.target.closest('.hd'), mid = e.target.closest('.mid');
-    st = { p, cx: cam.x, cy: cam.y, moved: false, id: card && card.dataset.id, card, key: (knob && knob.dataset.knob) || (e.target.closest('.stub') && e.target.closest('.prt').dataset.port), mid };
-    if (knob) mode = 'link'; else if (hd) { mode = 'move'; st.n = node(st.id); st.nx = st.n.x; st.ny = st.n.y; } else mode = 'pan';
+    st = { p, cx: cam.x, cy: cam.y, moved: false, id: card && card.dataset.id, card, key: (knob && knob.dataset.knob) || (e.target.closest('.stub') && e.target.closest('.prt').dataset.port), mid, from: e.target.closest('.src') };
+    { const own = e.target.closest('[data-n]'); st.src = own ? own.dataset.n : st.id; }
+    if (sel) { mode = 'pan'; return; }
+    if (knob) mode = 'link'; else if (hd) { mode = 'move'; st.n = item(st.id); st.nx = st.n.x; st.ny = st.n.y; } else mode = 'pan';
     if (!mid && !knob && !st.key) lpT = setTimeout(() => {
       if (st.moved || (mode !== 'pan' && mode !== 'move')) return;
-      mode = null; st.id ? nodeMenu(node(st.id), true) : addMenu(toWorld(p.x, p.y));
+      mode = null; st.id ? (group(st.id) ? groupMenu(group(st.id)) : nodeMenu(node(st.id), true)) : addMenu(toWorld(p.x, p.y));
     }, 480);
   });
   stage.addEventListener('pointermove', e => {
@@ -338,10 +381,10 @@ function gestures() {
     if (!st.moved && Math.hypot(dx, dy) < 8) return;
     st.moved = true; stopLP();
     if (mode === 'pan') { cam.x = st.cx + dx; cam.y = st.cy + dy; applyCam(); }
-    else if (mode === 'move') { st.n.x = Math.round(st.nx + dx / cam.z); st.n.y = Math.round(st.ny + dy / cam.z); st.card.classList.add('lift'); bin.hidden = false; const o = overBin(e); bin.classList.toggle('hot', o); st.card.classList.toggle('doomed', o); st.card.style.left = st.n.x + 'px'; st.card.style.top = st.n.y + 'px'; drawWires(); }
+    else if (mode === 'move') { st.n.x = Math.round(st.nx + dx / cam.z); st.n.y = Math.round(st.ny + dy / cam.z); st.card.classList.add('lift'); bin.hidden = false; const o = overBin(e); bin.classList.toggle('hot', o); st.card.classList.toggle('doomed', o); st.card.style.left = st.n.x + 'px'; st.card.style.top = st.n.y + 'px'; const og = !o && overGrp(e); world.querySelectorAll('.over').forEach(c => { if (c !== og) c.classList.remove('over'); }); if (og) og.classList.add('over'); drawWires(); }
     else if (mode === 'link') {
-      const n = node(st.id), w = toWorld(p.x, p.y);
-      const a = parPoint(n); $('#dragw').setAttribute('d', (st.key === '@par' ? vcurve(a.x, a.y, w.x, w.y) : curve(n.x + G.W, W.portY(n, st.key), w.x, w.y)).d);
+      const n = node(st.src), w = toWorld(p.x, p.y), a = st.key === '@par' ? parPoint(n) : portPoint(n, st.key);
+      $('#dragw').setAttribute('d', (st.key === '@par' ? vcurve : curve)(a.x, a.y, w.x, w.y).d);
       const o = under(e); world.querySelectorAll('.over').forEach(c => { if (c.dataset.id !== o) c.classList.remove('over'); });
       if (o) world.querySelector(`[data-id="${o}"]`).classList.add('over');
     }
@@ -353,19 +396,29 @@ function gestures() {
     const m = mode, trash = m === 'move' && st.moved && e.type === 'pointerup' && overBin(e); mode = null; bin.hidden = true; bin.classList.remove('hot'); if (!m || !st) return;
     if (e.type === 'pointercancel') { if (m === 'move') { st.n.x = st.nx; st.n.y = st.ny; } return drawPlan(); }
     if (!st.moved) {
+      if (sel) { if (st.id) toggleSel(st.id); return; }
+      if (st.from) return goTo(node(st.from.dataset.src));
       if (st.mid && st.mid.dataset.noise) return noiseMenu(node(st.mid.dataset.from), st.mid.dataset.key, st.mid.dataset.noise);
       if (st.mid) return portMenu(node(st.mid.dataset.from), st.mid.dataset.key, true);
-      if (st.key === '@par') return parMenu(node(st.id));
-      if (st.key) return portMenu(node(st.id), st.key);
+      if (st.key === '@par') return parMenu(node(st.src));
+      if (st.key) return portMenu(node(st.src), st.key);
+      if (group(st.id)) {      // un appui : le menu ; deux appuis : on entre
+        const id = st.id; clearTimeout(tapT); if (tapG === id) { tapG = null; return enter(id); }
+        tapG = id; tapT = setTimeout(() => { tapG = null; if (view === 'plan' && !openId && !$('.veil') && group(id)) groupMenu(group(id)); }, 340); return;
+      }
       if (st.id) return openEditor(st.id);
       return;
     }
-    if (trash) { st.n.x = st.nx; st.n.y = st.ny; return dropNode(st.n); }
-    if (m === 'move') { st.n.x = Math.round(st.n.x / 10) * 10; st.n.y = Math.round(st.n.y / 10) * 10; commit(); drawPlan(); }
+    if (trash) { st.n.x = st.nx; st.n.y = st.ny; return st.n.lines ? dropNode(st.n) : dropGroup(st.n); }
+    if (m === 'move') {
+      const c = e.type === 'pointerup' && overGrp(e), g = c && group(c.dataset.id);
+      if (g) { W.moveInto(P, st.n, g.id); commit(); drawPlan(); return undoToast('Rangé dans « ' + g.name + ' »'); }
+      st.n.x = Math.round(st.n.x / 10) * 10; st.n.y = Math.round(st.n.y / 10) * 10; commit(); drawPlan(); }
     if (m === 'link') {
-      const o = under(e), n = node(st.id), key = st.key, w = toWorld(p.x, p.y);
+      const c = under(e), g = c && group(c), n = node(st.src), key = st.key, w = toWorld(p.x, p.y);
       drawPlan();
-      if (o && o === n.id) return;
+      if (c && c === st.id) return;
+      const o = g ? (W.entryOf(P, g) || {}).id : c;
       if (key === '@par') { if (o) linkNoise(n, '@par', o); else addNoise(n, '@par', { x: w.x - G.W / 2, y: w.y }); return; }
       if (o) connect(n, key, o);
       else kinds('Ajouter ici', k => createFrom(n, key, k, { x: w.x, y: w.y - 20 }));
@@ -397,34 +450,27 @@ function setExit(n, kind) {
   if (kind === 'choix' && n.exit === 'bulles') n.branches.forEach(b => { if (W.TINTS[b.color]) b.tint = b.color; });
   n.exit = kind;
 }
-function free(n) {
-  for (let k = 0; k < 60; k++) {
-    const hit = P.nodes.find(m => m !== n && m.file === n.file && m.x < n.x + G.W + 20 && m.x + G.W + 20 > n.x && m.y < n.y + W.nodeHeight(n) + 20 && m.y + W.nodeHeight(m) + 20 > n.y);
-    if (!hit) return; n.y = hit.y + W.nodeHeight(hit) + 30;
-  }
-}
+const free = n => W.settle(P, n);
 function addNode(pos, kind, first) {
   const wall = kind === 'mur'; if (wall) kind = 'next';
-  const n = W.newNode(P, fileId, { x: Math.round(pos.x), y: Math.round(pos.y) }); setExit(n, kind); if (wall) n.wall = true;
+  const n = W.newNode(P, fileId, { x: Math.round(pos.x), y: Math.round(pos.y) }); inLvl(n, gid); setExit(n, kind); if (wall) n.wall = true;
   if (first && !P.nodes.length) n.trig = { debut: true, lieu: '', si: '', once: true, prio: 0 };
   P.nodes.push(n); free(n); commit(); openEditor(n.id); return n;
 }
-const addMenu = (w, center) => kinds('Ajouter un nœud', k => addNode({ x: w.x - (center ? G.W / 2 : 20), y: w.y - 20 }, k, true));
+const addMenu = (w, center) => kinds('Ajouter un nœud', k => addNode({ x: w.x - (center ? G.W / 2 : 20), y: w.y - 20 }, k, true), [W.peers(P, fileId, gid).length > 1 && { label: 'Créer un groupe', sub: 'Range une série de nœuds dans une seule carte', icon: 'box', fn: () => startSel() }]);
 function createFrom(n, key, kind, pos, before) {
   const wall = kind === 'mur'; if (wall) kind = 'next';
   const old = before ? (key === 'main' ? n.to : n.branches.find(b => b.id === key).to) : null;
-  const y = W.portY(n, key) - G.HEAD / 2;
-  if (old && node(old) && node(old).file === n.file) {
-    const t = node(old), need = n.x + 2 * (G.W + 110) - t.x;
-    if (need > 0 && t.x > n.x) P.nodes.forEach(m => { if (m.file === n.file && m.x >= t.x) m.x += need; });
-  }
-  const m = W.newNode(P, n.file, { x: Math.round(pos ? pos.x : n.x + G.W + 110), y: Math.round(pos ? pos.y : y) });
+  const lvl = lvlOf(n), pt = portPoint(n, key), all = twins(n, key), t = old && node(old) && node(old).file === n.file && W.repOf(P, node(old), lvl);
+  if (t) { const need = pt.x + G.W + 220 - t.x; if (need > 0 && t.x > pt.x - G.W) shift(n.file, lvl, t.x - 1, need); }
+  const m = inLvl(W.newNode(P, n.file, { x: Math.round(pos ? pos.x : pt.x + 110), y: Math.round(pos ? pos.y : pt.y - G.HEAD / 2) }), lvl);
   m.to = old; setExit(m, kind); if (wall) m.wall = true;
   if (old && kind === 'cond') m.branches[m.branches.length - 1].to = old;
-  P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); W.setPort(n, key, m.id); free(m); commit(); openEditor(m.id); return m;
+  P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); all.forEach(q => W.setPort(q.n, q.key, m.id)); free(m); commit(); openEditor(m.id); return m;
 }
 /** Relie une sortie. Deux suites ne peuvent pas coexister, mais un bruit joue en même temps que l'autre. */
 function connect(n, key, id) {
+  const all = twins(n, key); if (all.length > 1) { const w = node(id).wall; all.forEach(q => w ? W.addTo(W.holder(q.n, q.key), 'also', id) : W.setPort(q.n, q.key, id)); commit(); return undoToast(w ? 'Bruit ajouté' : all.length + ' fils déplacés'); }
   const o = W.holder(n, key), t = node(id), cur = W.isRef(o.to) && node(o.to);
   if (!cur || cur === t) { W.setPort(n, key, id); commit(); return; }
   if (t.wall) { W.addTo(o, 'also', id); commit(); toast('Joue en même temps que la suite'); return; }
@@ -441,8 +487,8 @@ function linkNoise(n, key, id) {
 }
 /** Nouveau bruit joué pendant le nœud ('@par'), ou en même temps que sa suite. `before` : inséré devant un bruit existant. */
 function addNoise(n, key, pos, before) {
-  const b = before && node(before), c = !b && key !== '@par' && node(W.holder(n, key).to), m = W.newNode(P, n.file, { wall: true });
-  const at = pos || (b ? { x: b.x, y: b.y } : c ? { x: c.x, y: c.y + W.nodeHeight(c) + 56 } : { x: n.x, y: n.y + W.nodeHeight(n) + 56 }); m.x = Math.round(at.x); m.y = Math.round(at.y);
+  const b = before && node(before), c = !b && key !== '@par' && node(W.holder(n, key).to), lvl = b ? b.g || '' : lvlOf(n), m = inLvl(W.newNode(P, n.file, { wall: true }), lvl);
+  const C = c && W.repOf(P, c, lvl), S = C || W.repOf(P, n, lvl) || n, at = pos || (b ? { x: b.x, y: b.y } : { x: S.x, y: S.y + hOf(S) + 56 }); m.x = Math.round(at.x); m.y = Math.round(at.y);
   const [o, k] = noiseList(n, key);
   if (b) { for (let x = b, i = 0; x && planThr.has(x.id) && i < 200; i++) { x.x += G.W + 110; x = node(x.to); } m.to = b.id; o[k] = o[k].map(x => x === b.id ? m.id : x); } else W.addTo(o, k, m.id);
   const l = W.newLine('say', { who: '', expr: '', text: '' }); m.lines.push(l);      // le curseur est déjà dans la phrase
@@ -465,8 +511,8 @@ const noiseChips = (n, key) => { const [o, k] = noiseList(n, key); return (o[k] 
 function portMenu(n, key, wire) {
   const q = W.ports(n).find(x => x.key === key); if (!q) return;
   const to = q.to, linked = to && to[0] !== '@' && to[0] !== '#', bub = n.exit === 'bulles' && q.b;
-  const set = v => () => { W.setPort(n, key, v); commit(); if (openId) drawEditor(); };
-  const ttl = q.b ? '« ' + (q.b.text || q.b.cond || 'Sinon') + ' »' : 'La suite';
+  const all = twins(n, key), set = v => () => { all.forEach(q => W.setPort(q.n, q.key, v)); commit(); if (openId) drawEditor(); };
+  const ttl = all.length > 1 ? 'Suite de ' + all.length + ' fils' : q.b ? '« ' + (q.b.text || q.b.cond || 'Sinon') + ' »' : 'La suite';
   if (linked) return menu(ttl, [
     { label: 'Ouvrir « ' + nameOf(to) + ' »', icon: 'pen', fn: () => openEditor(to) },
     ...KINDS.map(k => ({ label: 'Insérer : ' + k[1].toLowerCase(), icon: k[3], fn: () => createFrom(n, key, k[0], null, true) })),
@@ -480,6 +526,47 @@ function portMenu(n, key, wire) {
     { label: 'Fin de la scène', sub: 'Rend la main au jeu', icon: 'stop', fn: set('@fin') },
     { label: 'Retour', sub: 'Si ce nœud a été appelé par un autre', icon: 'back', fn: set('@retour') },
     to && !bub && { label: 'Laisser à écrire', icon: 'x', fn: set(null) }]);
+}
+
+/* ---------- Groupes ---------- */
+function groupMenu(g, inside) {
+  const out = W.upOf(g), n = W.members(P, g).length, first = W.entryOf(P, g);
+  menu(g.name, [
+    !inside && { label: 'Entrer dans le groupe', sub: 'Ou touche la carte deux fois', icon: 'box', fn: () => enter(g.id) },
+    first && { label: 'Lire à partir d\'ici', icon: 'play', fn: () => startPlay(first.id) },
+    { label: 'Renommer', icon: 'pen', fn: () => ask('Nom du groupe', g.name, v => { g.name = v; commit(); if (gid) buildPlan(); else drawPlan(); }) },
+    !inside && { label: 'Grouper avec d\'autres', icon: 'plus', fn: () => startSel(g.id) },
+    !inside && out && { label: 'Sortir de « ' + group(out).name + ' »', icon: 'back', fn: () => { W.moveOut(P, g); commit(); undoToast('Groupe sorti'); } },
+    { label: 'Dégrouper', sub: 'Les nœuds reviennent ' + (out ? 'dans « ' + group(out).name + ' »' : 'dans le chapitre'), icon: 'cut', fn: () => { if (gid === g.id) setLevel(out); const at = { x: g.x, y: g.y }; W.dissolve(P, g); commit(); buildPlan(); if (inside) { cam.x = 24 - at.x * cam.z; cam.y = 96 - at.y * cam.z; applyCam(); } undoToast('Groupe défait'); } },
+    { label: 'Supprimer le groupe', sub: 'Avec ses ' + n + ' nœuds', icon: 'trash', danger: true, fn: () => dropGroup(g) }]);
+}
+function dropGroup(g) {
+  const ids = W.members(P, g).map(n => n.id); drawPlan();
+  sure('Supprimer « ' + g.name + ' » ?', ids.length + (ids.length > 1 ? ' nœuds seront supprimés' : ' nœud sera supprimé') + ' avec lui. Pour garder les nœuds, choisis plutôt « Dégrouper ».', 'Supprimer', () => { if (gid === g.id || (gid && W.isIn(P, group(gid), g.id))) setLevel(W.upOf(g)); W.removeNodes(P, ids); commit(); buildPlan(); undoToast('Groupe supprimé'); });
+}
+/* Sélection : le premier, puis le dernier ; ce qui les relie est pris aussi. */
+function startSel(id) { sel = new Set(id ? [id] : []); drawPlan(); }
+function reach(id, back) {
+  const it = W.level(P, fileId, gid).items, next = new Map(it.map(i => [i.id, []])), S = new Set([id]), Q = [id];
+  it.forEach(i => [...W.ports(i).map(q => q.to), ...W.noisesOf(i)].forEach(x => { if (next.has(x)) back ? next.get(x).push(i.id) : next.get(i.id).push(x); }));
+  while (Q.length) (next.get(Q.shift()) || []).forEach(x => { if (!S.has(x)) { S.add(x); Q.push(x); } }); return S;
+}
+function toggleSel(id) {
+  const a = sel.size === 1 && [...sel][0];
+  if (a && a !== id) { const f = reach(a), [x, y] = f.has(id) ? [f, reach(id, true)] : [reach(id), reach(a, true)]; sel.add(id); if (x.has(f.has(id) ? id : a)) x.forEach(k => { if (y.has(k)) sel.add(k); }); }
+  else if (sel.has(id)) sel.delete(id); else sel.add(id);
+  drawPlan();
+}
+function selBar() {
+  $('.selbar')?.remove(); $('#view').classList.toggle('selecting', !!sel); if (!sel) return; const n = sel.size;
+  $('#view').append(h('div.selbar', null,
+    h('div', null, h('b', null, n ? n + (n > 1 ? ' choisis' : ' choisi') : 'Créer un groupe'), h('button', { onclick: () => { sel = null; drawPlan(); }, 'aria-label': 'Annuler la sélection' }, icon('x'))),
+    h('p.dim', null, !n ? 'Touche le premier nœud de la série.' : n === 1 ? 'Touche maintenant le dernier : tout ce qui les relie sera pris.' : 'Touche un nœud pour l\'ajouter ou l\'enlever. Les bruits branchés suivent.'),
+    n > 0 && h('div', null, h('button.btn.alt', { onclick: () => { [...sel].forEach(id => reach(id).forEach(x => sel.add(x))); drawPlan(); } }, 'Toute la suite'), n > 1 && h('button.btn', { onclick: () => ask('Nom du groupe', '', closeGroup, { ph: 'La dispute', btn: 'Grouper' }) }, icon('box'), 'Grouper'))));
+}
+function closeGroup(name) {
+  const g = W.makeGroup(P, fileId, gid, [...sel], name); sel = null; if (!g) return drawPlan();
+  commit(); drawPlan(); goTo(g); undoToast('Groupe créé');
 }
 
 /* ---------- Chapitres ---------- */
@@ -511,7 +598,7 @@ function chapterForm() {
 }
 
 /* ---------- Écriture d'un nœud ---------- */
-function openEditor(id) { if (softT) commit(); openId = id; const e = $('#editor'); e.hidden = false; fileId = node(id).file; drawEditor(true); }
+function openEditor(id) { if (softT) commit(); openId = id; const e = $('#editor'); e.hidden = false; { const n = node(id); if (n.file !== fileId || (n.g || '') !== gid) { setLevel(n.g || ''); fileId = n.file; } } drawEditor(true); }
 function closeEditor() { if (softT) commit(); const n = node(openId); openId = null; $('#editor').hidden = true; if (view === 'play' && play) return replay(true); if (view === 'plan') { if (n) { buildPlan(); const r = stage.getBoundingClientRect(), x = n.x * cam.z + cam.x, y = n.y * cam.z + cam.y; if (x < 0 || y < 60 || x > r.width - 120 || y > r.height - 120) goTo(n); } } }
 const grow = t => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
 function area(cls, val, ph, set, at = {}) { const t = h('textarea' + cls, { rows: 1, placeholder: ph, value: val, ...at, oninput: e => { set(t.value); grow(t); commit(true); } }); return t; }
@@ -551,10 +638,13 @@ function nodeMenu(n, plan) {
     plan && { label: 'Ouvrir', icon: 'pen', fn: () => openEditor(n.id) },
     { label: 'Lire à partir d\'ici', icon: 'play', fn: () => { if (openId) closeEditor(); startPlay(n.id); } },
     { label: n.wall ? 'Remettre en passage normal' : 'Passer derrière le mur', sub: n.wall ? null : 'Autre couleur sur le plan, texte en gris à la lecture', icon: 'wave', fn: () => { if (n.wall) { delete n.wall; W.unpar(P, n.id); } else n.wall = true; commit(); if (openId) drawEditor(); else drawPlan(); } },
-    n.lines.filter(W.isPhrase).length > 1 && { label: 'Un nœud par phrase', sub: 'Sépare ce nœud en ' + n.lines.filter(W.isPhrase).length, icon: 'cut', fn: () => { if (openId) closeEditor(); const k = W.splitPhrases(P, n).length; P.nodes.forEach(m => { if (m.file === n.file && m.x > n.x + 40 && !(m.y === n.y && m.auto && m.x <= n.x + k * (G.W + 110))) m.x += k * (G.W + 110); }); commit(); drawPlan(); undoToast('Séparé en ' + (k + 1) + ' nœuds'); } },
+    n.lines.filter(W.isPhrase).length > 1 && { label: 'Un nœud par phrase', sub: 'Sépare ce nœud en ' + n.lines.filter(W.isPhrase).length, icon: 'cut', fn: () => { if (openId) closeEditor(); const made = W.splitPhrases(P, n), k = made.length; W.peers(P, n.file, n.g || '').forEach(m => { if (m.x > n.x + 40 && !made.includes(m)) m.x += k * (G.W + 110); }); commit(); drawPlan(); undoToast('Séparé en ' + (k + 1) + ' nœuds'); } },
+    plan && W.peers(P, n.file, gid).length > 1 && { label: 'Grouper à partir d\'ici', sub: 'Tu choisis ensuite le dernier nœud', icon: 'box', fn: () => startSel(n.id) },
+    plan && W.peers(P, n.file, gid).some(o => !o.lines) && { label: 'Mettre dans un groupe', sub: 'Ou fais-le glisser dessus', icon: 'go', fn: () => menu('Quel groupe ?', W.peers(P, n.file, gid).filter(o => !o.lines).map(g => ({ label: g.name, icon: 'box', fn: () => { W.moveInto(P, n, g.id); commit(); undoToast('Rangé dans « ' + g.name + ' »'); } }))) },
+    plan && gid && { label: 'Sortir du groupe', icon: 'back', fn: () => { W.moveOut(P, n); commit(); drawPlan(); undoToast('Nœud sorti du groupe'); } },
     { label: 'Voir le code .wall', icon: 'text', fn: () => code(n.label, W.writeNode(P, n)) },
     { label: 'Dupliquer', icon: 'copy', fn: () => { const m = JSON.parse(JSON.stringify(n)); m.id = W.uid(); m.x += 30; m.y += W.nodeHeight(n) + 30; m.trig = null; m.auto = true; m.pre = ''; m.title = n.title ? n.title + ' (copie)' : ''; const fresh = ls => ls.forEach(l => { l.id = W.uid(); }); fresh(m.lines); m.branches.forEach(b => { b.id = W.uid(); fresh(b.lines); }); m.label = W.autoLabel(P, m); P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); } },
-    P.files.length > 1 && { label: 'Déplacer dans un autre chapitre', icon: 'go', fn: () => menu('Vers quel chapitre ?', P.files.filter(f => f.id !== n.file).map(f => ({ label: fname(f), icon: 'text', fn: () => { n.file = f.id; fileId = f.id; if (n.auto) W.renameLabel(P, n, W.autoLabel(P, n)); free(n); commit(); if (openId) drawEditor(); else { buildPlan(); goTo(n); } } }))) },
+    P.files.length > 1 && { label: 'Déplacer dans un autre chapitre', icon: 'go', fn: () => menu('Vers quel chapitre ?', P.files.filter(f => f.id !== n.file).map(f => ({ label: fname(f), icon: 'text', fn: () => { delete n.g; n.file = f.id; fileId = f.id; gid = ''; if (n.auto) W.renameLabel(P, n, W.autoLabel(P, n)); free(n); commit(); if (openId) drawEditor(); else { buildPlan(); goTo(n); } } }))) },
     { label: 'Supprimer ce nœud', icon: 'trash', danger: true, fn: () => dropNode(n) }]);
 }
 
@@ -568,8 +658,8 @@ function trail(n) {
 }
 /** Écrit une phrase dans un nouveau nœud, placé juste après celui-ci, et l'ouvre. */
 function nextPhrase(n, l) {
-  const tail = { exit: n.exit, to: n.to, branches: n.branches, dur: n.dur, also: n.also }, m = W.newNode(P, n.file, { x: n.x + G.W + 110, y: n.y, lines: [l] });
-  if (W.isRef(n.to) || n.branches.some(b => W.isRef(b.to))) P.nodes.forEach(k => { if (k.file === n.file && k !== n && k.x > n.x + 40) k.x += G.W + 110; });
+  const tail = { exit: n.exit, to: n.to, branches: n.branches, dur: n.dur, also: n.also }, m = inLvl(W.newNode(P, n.file, { x: n.x + G.W + 110, y: n.y, lines: [l] }), n.g);
+  if (W.isRef(n.to) || n.branches.some(b => W.isRef(b.to))) shift(n.file, n.g || '', n.x + 40, G.W + 110, n);
   if (n.wall) m.wall = true; Object.assign(m, tail); if (!tail.also) delete m.also; Object.assign(n, { exit: 'next', branches: [], to: m.id, dur: '' }); delete n.also;
   P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); drawEditor(true, l.id);
 }
@@ -715,8 +805,8 @@ function lineEl(n, lines, l, i) {
 }
 function prevOther(lines, k) { const w = lines[k - 1].who; for (let j = k - 2; j >= 0; j--) if (lines[j].t === 'say' && lines[j].who && lines[j].who !== w) return lines[j].who; return w; }
 function split(n, at) {
-  const m = W.newNode(P, n.file, { x: n.x + G.W + 110, y: n.y }), keep = { exit: n.exit, to: n.to, branches: n.branches, dur: n.dur };
-  P.nodes.forEach(k => { if (k.file === n.file && k !== n && k.x > n.x + 40) k.x += G.W + 110; });
+  const m = inLvl(W.newNode(P, n.file, { x: n.x + G.W + 110, y: n.y }), n.g), keep = { exit: n.exit, to: n.to, branches: n.branches, dur: n.dur };
+  shift(n.file, n.g || '', n.x + 40, G.W + 110, n);
   if (n.wall) m.wall = true;
   m.lines = n.lines.splice(at); Object.assign(m, keep); Object.assign(n, { exit: 'next', branches: [], to: m.id, dur: '' });
   P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); redraw(); toast('Nœud coupé en deux');
