@@ -333,7 +333,7 @@ function drawWires() {
   const tgt = (id, me) => { const t = W.isRef(id) && node(id), o = t && t.file === fileId && rep(t); return o && (o !== me || o.lines) ? o : null; }, twice = new Set();
   P.nodes.forEach(n => {
     const o = n.file === fileId && rep(n); if (!o) return; const a = parPoint(o), own = o === n;
-    const noise = (key, id) => { const t = tgt(id, o), k = o.id + '>' + (t && t.id); if (!t || (!own && twice.has(k))) return; if (!own) twice.add(k); side(n, key, id, own && key !== '@par' ? curve(n.x + G.W, W.portY(n, key), t.x, t.y + G.HEAD / 2) : rail(a.x, a.y, t)); };
+    const noise = (key, id) => { const t = tgt(id, o), one = !own || (t && !t.lines), k = o.id + (own ? key : '') + '>' + (t && t.id); if (!t || (one && twice.has(k))) return; if (one) twice.add(k); side(n, key, id, own && key !== '@par' ? curve(n.x + G.W, W.portY(n, key), t.x, t.y + G.HEAD / 2) : rail(a.x, a.y, t)); };
     (n.par || []).forEach(id => noise('@par', id));
     W.ports(n).forEach(q => {
       (W.holder(n, q.key).also || []).forEach(id => noise(q.key, id));
@@ -420,8 +420,8 @@ function gestures() {
       drawPlan();
       if (c && c === st.id) return;
       const o = g ? (W.entryOf(P, g) || {}).id : c;
-      if (key === '@par') { if (o) linkNoise(n, '@par', o); else addNoise(n, '@par', { x: w.x - G.W / 2, y: w.y }); return; }
-      if (o) connect(n, key, o);
+      if (key === '@par') { if (o) linkNoise(n, '@par', o, g); else addNoise(n, '@par', { x: w.x - G.W / 2, y: w.y }); return; }
+      if (o) connect(n, key, o, g);
       else kinds('Ajouter ici', k => createFrom(n, key, k, { x: w.x, y: w.y - 20 }));
     }
   };
@@ -470,21 +470,42 @@ function createFrom(n, key, kind, pos, before) {
   P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); all.forEach(q => W.setPort(q.n, q.key, m.id)); free(m); commit(); openEditor(m.id); return m;
 }
 /** Relie une sortie. Deux suites ne peuvent pas coexister, mais un bruit joue en même temps que l'autre. */
-function connect(n, key, id) {
+function connect(n, key, id, g) {
+  const starts = g ? wallStarts(g) : [];
   const all = twins(n, key); if (all.length > 1) { const w = node(id).wall; all.forEach(q => w ? W.addTo(W.holder(q.n, q.key), 'also', id) : W.setPort(q.n, q.key, id)); commit(); return undoToast(w ? 'Bruit ajouté' : all.length + ' fils déplacés'); }
-  const o = W.holder(n, key), t = node(id), cur = W.isRef(o.to) && node(o.to);
-  if (!cur || cur === t) { W.setPort(n, key, id); commit(); return; }
-  if (t.wall) { W.addTo(o, 'also', id); commit(); toast('Joue en même temps que la suite'); return; }
+  const o = W.holder(n, key), t = node(id), cur = W.isRef(o.to) && node(o.to), more = () => starts.forEach(x => { if (x !== o.to) W.addTo(o, 'also', x); });
+  if (!cur || cur === t) { W.setPort(n, key, id); more(); commit(); return; }
+  if (t.wall) { W.addTo(o, 'also', id); more(); commit(); toast('Joue en même temps que la suite'); return; }
   if (cur.wall) { W.addTo(o, 'also', cur.id); W.dropFrom(o, 'also', id); o.to = id; commit(); toast('Le bruit joue maintenant en même temps'); return; }
-  W.setPort(n, key, id); commit(); undoToast('Lien remplacé');
+  /* Deux passages normaux : une seule suite est possible, donc on demande au lieu de défaire l'autre lien. */
+  const cg = !openId && rep(cur) && !rep(cur).lines ? rep(cur) : null, nm = (x, gr) => '«\u00a0' + (gr ? gr.name : title(x)) + '\u00a0»', A = nm(cur, cg), B = nm(t, g), thr = W.threads(P).has(n.id);
+  const same = cg && cg === g, done = m => { commit(); if (view === 'plan' && !openId) drawPlan(); if (openId) drawEditor(); if (m) undoToast(m); };
+  const behind = (x, gr, main) => { toWall(x, gr); const xs = gr ? wallStarts(gr) : [x.id]; o.to = main; W.dropFrom(o, 'also', main); xs.forEach(k => { if (k !== main) W.addTo(o, 'also', k); }); done(gr ? 'Le groupe joue en même temps' : 'Joue en même temps'); };
+  menu(title(n) + ' mène déjà à ' + A, [
+    !same && { label: B + ' joue en même temps', sub: 'Passe derrière le mur, pendant que ' + A + ' continue l\'histoire', icon: 'wave', fn: () => behind(t, g, cur.id) },
+    !same && { label: A + ' joue en même temps', sub: 'Passe derrière le mur, pendant que ' + B + ' continue l\'histoire', icon: 'wave', fn: () => behind(cur, cg, t.id) },
+    !thr && { label: 'Le joueur choisit entre les deux', sub: 'Tu écris ensuite le texte de chaque option', icon: 'fork', fn: () => {
+      if (n.exit === 'next') { setExit(n, 'choix'); const b = n.branches.filter(x => !x.to)[0] || (n.branches.push(W.newBranch()), n.branches[n.branches.length - 1]); b.to = id; commit(); openEditor(n.id); }
+      else { const m = createFrom(n, key, 'choix', null, true); m.branches[1].to = id; commit(); drawEditor(); } } },
+    { label: 'Remplacer le lien', sub: 'Ne mène plus à ' + A, icon: 'link', fn: () => { W.setPort(n, key, id); done('Lien remplacé'); } }]);
+}
+/** Débuts des bruits d'un groupe entièrement derrière le mur : ils se lancent tous ensemble. */
+function wallStarts(g) {
+  const ms = W.members(P, g); if (!ms.length || !ms.every(m => m.wall)) return [];
+  const inn = new Set(ms.flatMap(m => [...W.ports(m).map(q => q.to), ...W.noisesOf(m)].filter(x => x !== m.id))), a = ms.filter(m => !inn.has(m.id)); return (a.length ? a : [W.entryOf(P, g)]).map(m => m.id);
+}
+/** Passe derrière le mur un groupe entier, ou un nœud et la suite qui ne dépend que de lui. */
+function toWall(x, g) {
+  if (g) return W.members(P, g).forEach(m => { m.wall = true; });
+  for (let i = 0; x && !x.wall && i < 300; i++) { x.wall = true; const y = x.exit === 'next' && node(x.to); x = y && P.nodes.filter(m => W.ports(m).some(q => q.to === y.id) || W.noisesOf(m).includes(y.id)).length === 1 ? y : null; }
 }
 function undoToast(msg) { const mark = last; toast(msg, 'Annuler', () => { if (last === mark) restore(undo, redo); else toast('Trop tard : utilise la flèche Annuler'); }); }
 const noiseList = (n, key) => key === '@par' ? [n, 'par'] : [W.holder(n, key), 'also'];
-function linkNoise(n, key, id) {
+function linkNoise(n, key, id, g) {
   const t = node(id); if (!t || t === n) return;
-  const go = () => { W.addTo(...noiseList(n, key), id); commit(); if (openId) drawEditor(); };
-  if (t.wall) return go();
-  sure('Passer ce nœud derrière le mur ?', '« ' + title(t) + ' » est un passage normal. Seul un nœud « Derrière le mur » peut jouer en même temps qu\'un autre.', 'Passer derrière le mur', () => { t.wall = true; go(); }, true);
+  const go = () => { const st = g ? wallStarts(g) : []; (st.length ? st : [id]).forEach(x => W.addTo(...noiseList(n, key), x)); commit(); if (openId) drawEditor(); };
+  if (g ? wallStarts(g).length : t.wall) return go();
+  sure(g ? 'Passer ce groupe derrière le mur ?' : 'Passer ce nœud derrière le mur ?', '« ' + (g ? g.name : title(t)) + (g ? ' » contient des passages normaux.' : ' » est un passage normal.') + ' Seul un nœud « Derrière le mur » peut jouer en même temps qu\'un autre.', 'Passer derrière le mur', () => { toWall(t, g); go(); }, true);
 }
 /** Nouveau bruit joué pendant le nœud ('@par'), ou en même temps que sa suite. `before` : inséré devant un bruit existant. */
 function addNoise(n, key, pos, before) {
@@ -496,10 +517,12 @@ function addNoise(n, key, pos, before) {
   P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); drawEditor(true, l.id); return m;
 }
 function noiseMenu(n, key, id) {
-  menu('En même temps', [
+  const g = !openId && view === 'plan' && node(id) && rep(node(id)), box = g && !g.lines ? g : null, [o, k] = noiseList(n, key), ids = box ? (o[k] || []).filter(x => node(x) && rep(node(x)) === box) : [id];      // vers un groupe, le fil vaut pour tous ses bruits
+  menu(box ? '« ' + box.name + ' » en même temps' : 'En même temps', [
+    box && { label: 'Entrer dans le groupe', icon: 'box', fn: () => enter(box.id) },
     { label: 'Ouvrir « ' + nameOf(id) + ' »', icon: 'pen', fn: () => openEditor(id) },
     { label: 'Insérer un bruit avant', icon: 'wave', fn: () => addNoise(n, key, null, id) },
-    { label: 'Détacher ce bruit', icon: 'cut', fn: () => { W.dropFrom(...noiseList(n, key), id); commit(); undoToast('Bruit détaché'); if (openId) drawEditor(); } }]);
+    { label: box ? 'Détacher le groupe' : 'Détacher ce bruit', icon: 'cut', fn: () => { ids.forEach(x => W.dropFrom(...noiseList(n, key), x)); commit(); undoToast(box ? 'Groupe détaché' : 'Bruit détaché'); if (openId) drawEditor(); } }]);
 }
 function parMenu(n) {
   menu('Pendant ce nœud', [
@@ -519,7 +542,8 @@ function portMenu(n, key, wire) {
     { label: 'Ouvrir « ' + nameOf(to) + ' »', icon: 'pen', fn: () => openEditor(to) }, put,
     ...KINDS.map(k => ({ label: 'Insérer : ' + k[1].toLowerCase(), icon: k[3], fn: () => createFrom(n, key, k[0], null, true) })),
     { label: 'Ajouter un bruit en même temps', sub: 'Joue en parallèle de cette suite', icon: 'wave', fn: () => addNoise(n, key) },
-    { label: 'Relier ailleurs', icon: 'link', fn: () => pickNode('Relier à', m => set(m.id)()) },
+    { label: 'Relier aussi à un autre nœud', sub: 'Sans défaire ce lien', icon: 'plus', fn: () => pickNode('Relier aussi à', m => { connect(n, key, m.id); if (openId && !$('.veil')) drawEditor(); }, n.id) },
+    { label: 'Relier ailleurs', sub: 'Remplace ce lien', icon: 'link', fn: () => pickNode('Relier à', m => set(m.id)()) },
     { label: 'Couper le lien', icon: 'cut', fn: set(null) }]);
   kinds(ttl, k => createFrom(n, key, k), [put,
     { label: 'Relier à un nœud existant', icon: 'link', fn: () => pickNode('Relier à', m => { connect(n, key, m.id); if (openId) drawEditor(); }) },
