@@ -179,7 +179,7 @@ function enter(id) { setLevel(id); buildPlan(); home(); }
 function leave() { const g = group(gid); setLevel(g ? W.upOf(g) : ''); commit(); buildPlan(); const c = cams[fileId + gid]; if (c) { cam = c; applyCam(); } else if (g) goTo(g); else home(); }
 /** Sortie d'une carte du plan, en coordonnées du plan ; pour un groupe, la ligne qui contient cette sortie. */
 const exitOf = (g, n, key) => W.exits(P, g, planThr).findIndex(e => e.src.some(s => s.n === n.id && s.key === key));
-function portPoint(n, key) { const o = lvlOf(n) === gid && rep(n); return !o || o === n ? { x: n.x + G.W, y: W.portY(n, key) } : { x: o.x + G.W, y: o.y + G.HEAD + W.GBODY + Math.max(0, exitOf(o, n, key)) * G.ROW + G.ROW / 2 }; }
+function portPoint(n, key) { const o = lvlOf(n) === gid && rep(n); return !o || o === n ? { x: n.x + G.W, y: W.portY(n, key) } : { x: o.x + G.W, y: o.y + G.HEAD + W.groupBody(P, o) + Math.max(0, exitOf(o, n, key)) * G.ROW + G.ROW / 2 }; }
 /** Sorties réunies sur la même ligne d'un groupe : elles bougent ensemble. */
 function twins(n, key) { const o = !openId && view === 'plan' && rep(n); if (!o || o === n) return [{ n, key }]; const e = W.exits(P, o, planThr)[exitOf(o, n, key)]; return e ? e.src.map(s => ({ n: node(s.n), key: s.key })) : [{ n, key }]; }
 /** Décale vers la droite ce qui suit x sur un niveau. */
@@ -254,10 +254,12 @@ function drawPlan() {
   world.querySelectorAll('.card').forEach(e => e.remove());
   planThr = W.threads(P); const ns = W.peers(P, fileId, gid), from = new Map(); if (sel) sel.forEach(id => { if (!ns.some(o => o.id === id)) sel.delete(id); });
   if (gid) P.nodes.forEach(m => { if (rep(m)) return; [...W.ports(m).map(q => q.to), ...W.noisesOf(m)].forEach(x => { const t = node(x), o = t && t.file === fileId && rep(t); if (o) from.set(o.id, [...new Set([...(from.get(o.id) || []), m])]); }); });
+  const wait = new Map(); P.nodes.forEach(n => { if (!rep(n) || n.file !== fileId) (n.after || []).forEach(x => wait.set(x, [...(wait.get(x) || []), n])); });
   const fol = follow && new Set(followed().map(n => n.id));
   ns.forEach(n => {
     const ms = n.lines ? [n] : W.members(P, n), e = n.lines ? cardEl(n, bad.has(n.id)) : groupEl(n, ms, ms.some(m => bad.has(m.id))), src = from.get(n.id);
     if (src) e.append(h('div.src', { 'data-src': src[0].id }, '← ' + title(src[0]) + (src.length > 1 ? ' +' + (src.length - 1) : '')));
+    if (n.lines && wait.has(n.id)) e.append(h('div.src.dst', { 'data-src': wait.get(n.id)[0].id }, 'déclenche ' + wait.get(n.id).map(short).join(', ')));
     if (sel && sel.has(n.id)) e.classList.add('sel'); if (clip && clip.cut && clip.ids.includes(n.id)) e.classList.add('cut');
     if (fol && !ms.some(m => fol.has(m.id))) e.classList.add('dim'); if (follow && n.id === followAt) e.classList.add('at'); world.append(e); });
   drawFollow(); selBar(); clipBar();
@@ -293,19 +295,22 @@ function cardEl(n, bad) {
         m ? h('em', null, m + (m > 1 ? ' effets' : ' effet')) : null, stub, h('div.knob', { 'data-knob': q.key }));
     }), planThr.has(n.id) ? null : h('div.knob.par', { 'data-knob': '@par', 'aria-label': 'Bruits en même temps' }));
 }
+/** Nom court, pour les repères : « 009 », ou le titre. */
+const short = n => n.title || (/\.(\d+)$/.exec(n.label) || [0, title(n)])[1];
 /** Carte d'un groupe : ce qu'il contient, puis une ligne par sortie. */
 function groupEl(g, ms, bad) {
   const nc = ms.filter(n => n.exit === 'choix').length, first = W.entryOf(P, g), start = ms.some(n => n.trig && n.trig.debut);
   return h('div.card.grp' + (start ? '.start' : '') + (ms.length && ms.every(n => n.wall) ? '.mur' : ''), { 'data-id': g.id, style: `left:${g.x}px;top:${g.y}px` },
     h('div.hd', null, icon('box'), h('span', null, g.name), bad && h('i.bad')),
     h('div.pv', null, h('div', null, h('b', null, ms.length + (ms.length > 1 ? ' nœuds' : ' nœud') + (nc ? ' · ' + nc + ' choix' : ''))), h('div', null, h('i', null, first ? snippet(first) || title(first) : 'Vide'))),
+    W.cues(P, g).map(c => { const o = h('b', null, short(node(c.n))), t = h('span', null, snippet(node(c.x)) || title(node(c.x))); return h('div.prt.cue.' + c.dir, { 'data-cn': c.n, 'data-ck': c.key, 'data-cx': c.x }, c.dir === 'in' ? [o, icon('go'), t] : [t, icon('go'), o]); }),
     W.exits(P, g, planThr).map((e, _, all) => {
       if (e.more) return h('div.prt', null, h('span.dim', null, '+ ' + e.more + ' autres à écrire'));
       if (!e.src.length) return h('div.prt', null, h('span.dim', null, e.wall ? 'Fin du bruit' : 'Fin'));
       const t = e.to && node(e.to), hue = e.b && e.b.tint && W.TINTS[e.b.tint];
       const stub = !e.to ? h('div.stub.todo', null, 'à écrire') : !t ? h('div.stub.err', null, e.to.slice(1)) : t.file !== fileId ? h('div.stub', null, fname(file(t.file)) + ' · ' + title(t)) : !rep(t) ? h('div.stub', null, '→ ' + title(t)) : null;
       return h('div.prt' + (hue ? '.hue' : ''), { 'data-port': e.src[0].key, 'data-n': e.src[0].n, style: hue ? '--c:' + hue : null }, h('span' + (e.label ? '' : '.dim'), null, e.label || (all.length > 1 && e.src.length === 1 ? title(node(e.src[0].n)) : 'Suite')), e.src.length > 1 ? h('em', null, e.src.length + ' fils') : null, stub, h('div.knob', { 'data-knob': e.src[0].key }));
-    }));
+    }), ms.some(n => n.wall) && h('div.knob.par', { 'data-knob': '@par', 'aria-label': 'Timing du groupe' }));
 }
 function curve(x1, y1, x2, y2) {
   const back = x2 < x1 + 20, d = back ? Math.min(220, 70 + Math.abs(y2 - y1) * .3 + (x1 - x2) * .15) : Math.max(36, Math.min(160, (x2 - x1) * .5));
@@ -322,26 +327,35 @@ function rail(x1, y1, t) {
   const x = t.x - 20, y2 = t.y + G.HEAD / 2, g = y1 + 24, a = 10; if (y2 < g + 2 * a || Math.abs(x1 - x) < 2 * a) return { ...vcurve(x1, y1, t.x + G.W / 2, t.y) };
   const s = x < x1 ? -1 : 1; return { d: `M${x1} ${y1}V${g - a}q0 ${a} ${s * a} ${a}H${x - s * a}q${s * a} 0 ${s * a} ${a}V${y2 - a}q0 ${a} ${a} ${a}H${t.x}`, mx: x, my: y2 - 20 };
 }
+/** Du bas d'une carte vers une ligne de repère, par la gauche du groupe. */
+function toRow(x1, y1, x, y) { const r = rail(x1, y1, { x, y: y - G.HEAD / 2 }); if (!/^M[^C]*$/.test(r.d)) { const d = Math.max(50, Math.min(130, Math.abs(y - y1) * .4)); return { d: `M${x1} ${y1}C${x1} ${y1 + d} ${x - d} ${y} ${x} ${y}`, mx: (4 * x1 + 3 * (x - d) + x) / 8, my: (y1 + 3 * (y1 + d) + 4 * y) / 8 }; } return r; }
 const parPoint = n => ({ x: n.x + G.W / 2, y: n.y + hOf(n) });
 function drawWires() {
   let s = '', m = '';
-  const side = (n, key, id, c) => { s += `<path class="w par" d="${c.d}"/>`; m += `<g class="mid par" data-from="${n.id}" data-key="${key}" data-noise="${id}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`; };
+  const side = (n, key, id, c) => { s += `<path class="w par" marker-end="url(#arp)" d="${c.d}"/>`; m += `<g class="mid par" data-from="${n.id}" data-key="${key}" data-noise="${id}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`; };
   const wire = (n, key, a, t, hue) => {
     const c = curve(a.x, a.y, t.x, t.y + G.HEAD / 2); s += `<path class="w" d="${c.d}"${hue ? ` style="stroke:${hue}"` : ''}/>`;
     m += `<g class="mid" data-from="${n}" data-key="${key}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`;
   };
-  const tgt = (id, me) => { const t = W.isRef(id) && node(id), o = t && t.file === fileId && rep(t); return o && (o !== me || o.lines) ? o : null; }, twice = new Set();
+  const tgt = (id, me) => { const t = W.isRef(id) && node(id), o = t && t.file === fileId && rep(t); return o && (o !== me || o.lines) ? o : null; }, twice = new Set(), rows = new Map();
+  const rowY = (g, n, key, x) => { if (!rows.has(g.id)) rows.set(g.id, W.cues(P, g)); return g.y + G.HEAD + W.GBODY + Math.max(0, rows.get(g.id).findIndex(c => c.n === n && c.key === key && c.x === x)) * G.ROW + G.ROW / 2; };
   P.nodes.forEach(n => {
     const o = n.file === fileId && rep(n); if (!o) return; const a = parPoint(o), own = o === n;
-    const noise = (key, id) => { const t = tgt(id, o), one = !own || (t && !t.lines), k = o.id + (own ? key : '') + '>' + (t && t.id); if (!t || (one && twice.has(k))) return; if (one) twice.add(k); side(n, key, id, own && key !== '@par' ? curve(n.x + G.W, W.portY(n, key), t.x, t.y + G.HEAD / 2) : rail(a.x, a.y, t)); };
+    const noise = (key, id) => {
+      const t = tgt(id, o), k = o.id + '>' + (t && t.id); if (!t) return; const P0 = own && key !== '@par' ? { x: n.x + G.W, y: W.portY(n, key) } : null;
+      if (!t.lines) { const y = rowY(t, n.id, key, id); return side(n, key, id, P0 ? curve(P0.x, P0.y, t.x, y) : toRow(a.x, a.y, t.x, y)); }
+      if (!own) { if (twice.has(k)) return; twice.add(k); }
+      side(n, key, id, P0 ? curve(P0.x, P0.y, t.x, t.y + G.HEAD / 2) : rail(a.x, a.y, t));
+    };
+    (n.after || []).forEach(id => { const t = tgt(id, o); if (t) side(n, '@after', id, curve(t.x + G.W, t.lines ? t.y + G.HEAD / 2 : rowY(t, n.id, '@after', id), o.x, o.y + G.HEAD / 2)); });
     (n.par || []).forEach(id => noise('@par', id));
     W.ports(n).forEach(q => {
       (W.holder(n, q.key).also || []).forEach(id => noise(q.key, id));
       const t = own && tgt(q.to, o); if (t) wire(n.id, q.key, { x: n.x + G.W, y: W.portY(n, q.key) }, t, q.b && (n.exit === 'bulles' ? W.BUBBLES[q.b.color] : n.exit === 'choix' && q.b.tint && W.TINTS[q.b.tint]));
     });
   });
-  W.peers(P, fileId, gid).forEach(g => { if (g.lines) return; W.exits(P, g, planThr).forEach((e, i) => { const t = e.src.length && tgt(e.to, g); if (t) wire(e.src[0].n, e.src[0].key, { x: g.x + G.W, y: g.y + G.HEAD + W.GBODY + i * G.ROW + G.ROW / 2 }, t, e.b && e.b.tint && W.TINTS[e.b.tint]); }); });
-  wires.innerHTML = s + m + '<path class="w drag" id="dragw" d=""/>';
+  W.peers(P, fileId, gid).forEach(g => { if (g.lines) return; W.exits(P, g, planThr).forEach((e, i) => { const t = e.src.length && tgt(e.to, g); if (t) wire(e.src[0].n, e.src[0].key, { x: g.x + G.W, y: g.y + G.HEAD + W.groupBody(P, g) + i * G.ROW + G.ROW / 2 }, t, e.b && e.b.tint && W.TINTS[e.b.tint]); }); });
+  wires.innerHTML = '<defs><marker id="arp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8f7fe0"/></marker></defs>' + s + m + '<path class="w drag" id="dragw" d=""/>';
 }
 
 function gestures() {
@@ -360,7 +374,7 @@ function gestures() {
     }
     if (pts.size > 2) return;
     const card = e.target.closest('.card'), knob = e.target.closest('[data-knob]'), hd = e.target.closest('.hd'), mid = e.target.closest('.mid');
-    st = { p, cx: cam.x, cy: cam.y, moved: false, id: card && card.dataset.id, card, key: (knob && knob.dataset.knob) || (e.target.closest('.stub') && e.target.closest('.prt').dataset.port), mid, from: e.target.closest('.src') };
+    st = { p, cx: cam.x, cy: cam.y, moved: false, id: card && card.dataset.id, card, key: (knob && knob.dataset.knob) || (e.target.closest('.stub') && e.target.closest('.prt').dataset.port), mid, from: e.target.closest('.src'), cue: e.target.closest('.cue') };
     { const own = e.target.closest('[data-n]'); st.src = own ? own.dataset.n : st.id; }
     if (sel) { mode = 'pan'; return; }
     if (knob) mode = 'link'; else if (hd) { mode = 'move'; st.n = item(st.id); st.nx = st.n.x; st.ny = st.n.y; } else mode = 'pan';
@@ -384,7 +398,7 @@ function gestures() {
     if (mode === 'pan') { cam.x = st.cx + dx; cam.y = st.cy + dy; applyCam(); }
     else if (mode === 'move') { st.n.x = Math.round(st.nx + dx / cam.z); st.n.y = Math.round(st.ny + dy / cam.z); st.card.classList.add('lift'); bin.hidden = false; const o = overBin(e); bin.classList.toggle('hot', o); st.card.classList.toggle('doomed', o); st.card.style.left = st.n.x + 'px'; st.card.style.top = st.n.y + 'px'; const og = !o && overGrp(e); world.querySelectorAll('.over').forEach(c => { if (c !== og) c.classList.remove('over'); }); if (og) og.classList.add('over'); drawWires(); }
     else if (mode === 'link') {
-      const n = node(st.src), w = toWorld(p.x, p.y), a = st.key === '@par' ? parPoint(n) : portPoint(n, st.key);
+      const n = item(st.src), w = toWorld(p.x, p.y), a = st.key === '@par' ? parPoint(n) : portPoint(n, st.key);
       $('#dragw').setAttribute('d', (st.key === '@par' ? vcurve : curve)(a.x, a.y, w.x, w.y).d);
       const o = under(e); world.querySelectorAll('.over').forEach(c => { if (c.dataset.id !== o) c.classList.remove('over'); });
       if (o) world.querySelector(`[data-id="${o}"]`).classList.add('over');
@@ -401,7 +415,8 @@ function gestures() {
       if (st.from) return goTo(node(st.from.dataset.src));
       if (st.mid && st.mid.dataset.noise) return noiseMenu(node(st.mid.dataset.from), st.mid.dataset.key, st.mid.dataset.noise);
       if (st.mid) return portMenu(node(st.mid.dataset.from), st.mid.dataset.key, true);
-      if (st.key === '@par') return parMenu(node(st.src));
+      if (st.key === '@par') return group(st.src) ? cueSheet(null, group(st.src)) : parMenu(node(st.src));
+      if (st.cue) return noiseMenu(node(st.cue.dataset.cn), st.cue.dataset.ck, st.cue.dataset.cx);
       if (st.key) return portMenu(node(st.src), st.key);
       if (group(st.id)) {      // un appui : le menu ; deux appuis : on entre
         const id = st.id; clearTimeout(tapT); if (tapG === id) { tapG = null; return enter(id); }
@@ -419,6 +434,8 @@ function gestures() {
       const c = under(e), g = c && group(c), n = node(st.src), key = st.key, w = toWorld(p.x, p.y);
       drawPlan();
       if (c && c === st.id) return;
+      if (group(st.src)) { const t = c && node(c); return t ? cueSheet(t, group(st.src), { mode: 'out' }) : toast('Relâche sur le nœud que ce groupe déclenche'); }
+      if (g && !planThr.has(n.id) && W.members(P, g).length) return joinGroup(n, g, key);
       const o = g ? (W.entryOf(P, g) || {}).id : c;
       if (key === '@par') { if (o) linkNoise(n, '@par', o, g); else addNoise(n, '@par', { x: w.x - G.W / 2, y: w.y }); return; }
       if (o) connect(n, key, o, g);
@@ -500,12 +517,47 @@ function toWall(x, g) {
   for (let i = 0; x && !x.wall && i < 300; i++) { x.wall = true; const y = x.exit === 'next' && node(x.to); x = y && P.nodes.filter(m => W.ports(m).some(q => q.to === y.id) || W.noisesOf(m).includes(y.id)).length === 1 ? y : null; }
 }
 function undoToast(msg) { const mark = last; toast(msg, 'Annuler', () => { if (last === mark) restore(undo, redo); else toast('Trop tard : utilise la flèche Annuler'); }); }
-const noiseList = (n, key) => key === '@par' ? [n, 'par'] : [W.holder(n, key), 'also'];
+const noiseList = (n, key) => key === '@after' ? [n, 'after'] : key === '@par' ? [n, 'par'] : [W.holder(n, key), 'also'];
 function linkNoise(n, key, id, g) {
   const t = node(id); if (!t || t === n) return;
   const go = () => { const st = g ? wallStarts(g) : []; (st.length ? st : [id]).forEach(x => W.addTo(...noiseList(n, key), x)); commit(); if (openId) drawEditor(); };
   if (g ? wallStarts(g).length : t.wall) return go();
   sure(g ? 'Passer ce groupe derrière le mur ?' : 'Passer ce nœud derrière le mur ?', '« ' + (g ? g.name : title(t)) + (g ? ' » contient des passages normaux.' : ' » est un passage normal.') + ' Seul un nœud « Derrière le mur » peut jouer en même temps qu\'un autre.', 'Passer derrière le mur', () => { toWall(t, g); go(); }, true);
+}
+/* ---------- Relier un nœud à un moment d'un groupe ---------- */
+/** Pose un repère : le nœud déclenche ce bruit ('in'), ou l'attend ('out'). `edit` : repère à déplacer. */
+function setCue(n, x, mode, edit) {
+  if (edit) W.dropFrom(...noiseList(n, edit.key), edit.id);
+  W.dropFrom(n, mode === 'in' ? 'after' : 'par', x); if (mode === 'out') W.holders(n).forEach(o => W.dropFrom(o, 'also', x));
+  W.addTo(n, mode === 'in' ? 'par' : 'after', x); commit(); if (openId) drawEditor(); undoToast(mode === 'in' ? short(n) + ' déclenche ce bruit' : 'Ce bruit déclenche ' + short(n));
+}
+function joinGroup(n, g, key) {
+  const ms = W.members(P, g), wall = ms.filter(m => m.wall).length;
+  if (key !== '@par') return cueSheet(n, g, { key, flow: wall < ms.length });
+  if (wall) return cueSheet(n, g);
+  sure('Passer ce groupe derrière le mur ?', '« ' + g.name + ' » contient des passages normaux. Seuls des nœuds « Derrière le mur » peuvent jouer en même temps que le récit.', 'Passer derrière le mur', () => { toWall(null, g); commit(); drawPlan(); cueSheet(n, g); }, true);
+}
+/** Le groupe phrase par phrase, avec les nœuds du récit en face. Sans nœud : simple vue du timing. */
+function cueSheet(n, g, { mode = 'in', key = '@par', edit, flow } = {}) {
+  const ms = W.inOrder(W.members(P, g)), list = flow || !ms.some(m => m.wall) ? ms : ms.filter(m => m.wall), cs = W.cues(P, g), nm = n && short(n), box = h('div'), starts = wallStarts(g);
+  const phrase = m => snippet(m) || title(m), tag = c => h('button.tag.' + c.dir + (n && c.n === n.id ? '.me' : ''), { onclick: () => { s.close(); noiseMenu(node(c.n), c.key, c.x); } }, h('b', null, c.dir === 'in' ? short(node(c.n)) + ' déclenche' : 'déclenche ' + short(node(c.n))), snippet(node(c.n)) && h('span', null, snippet(node(c.n))));
+  const take = m => {
+    s.close(); if (!n) return openEditor(m.id);
+    if (!flow) return setCue(n, m.id, mode, edit);
+    if (mode === 'in') return connect(n, key, m.id, m === W.entryOf(P, g) ? g : null);
+    const ps = W.ports(m), q = ps.find(q => !q.to) || ps.find(q => q.to === '@fin') || ps[0]; q.to && q.to[0] !== '@' ? connect(m, q.key, n.id) : (W.setPort(m, q.key, n.id), commit()); 
+  };
+  const draw = () => {
+    const cur = n && key !== '@main' && !flow ? new Set(mode === 'in' ? W.noisesOf(n) : n.after || []) : new Set(), first = n && !flow && mode === 'in' && !edit;
+    const main = first && key !== '@par' && !W.isRef(W.holder(n, key).to);
+    box.replaceChildren(...[
+      n && h('div.seg', null, [['in', flow ? 'Mène à' : 'Déclenche'], ['out', flow ? 'Vient de' : 'Est déclenché par']].map(([k, t]) => h('button' + (mode === k ? '.on' : ''), { 'aria-pressed': String(mode === k), onclick: () => { mode = k; draw(); } }, t))),
+      h('p.dim', { style: 'margin:0 2px 10px;font-size:15px' }, !n ? 'Touche une phrase pour l\'ouvrir, ou une étiquette pour changer son moment.' : flow ? (mode === 'in' ? nm + ' mène au passage que tu touches.' : 'Le passage que tu touches mène à ' + nm + '.') : mode === 'in' ? 'La phrase que tu touches commence avec ' + nm + '.' : nm + ' commence juste après la phrase que tu touches.'),
+      main && h('button.it', { onclick: () => { s.close(); connect(n, key, starts[0] || list[0].id, g); } }, icon('go'), h('span', null, 'Continuer l\'histoire dans ce groupe', h('small', null, 'Le groupe devient la suite de ' + nm))),
+      first && starts.length > 1 && h('button.it', { onclick: () => { s.close(); starts.forEach(x => W.addTo(n, 'par', x)); commit(); undoToast('Tout le groupe est lancé'); } }, icon('wave'), h('span', null, 'Tout lancer en même temps', h('small', null, starts.length + ' bruits commencent avec ' + nm))),
+      h('div.time', null, list.map((m, i) => { const mine = cs.filter(c => c.x === m.id); return h('div.ph' + (starts.length > 1 && starts.includes(m.id) && i ? '.new' : ''), null, mine.filter(c => c.dir === 'in').map(tag), h('button.tx' + (cur.has(m.id) ? '.on' : ''), { onclick: () => take(m) }, h('small', null, short(m)), h('span', null, phrase(m))), mine.filter(c => c.dir === 'out').map(tag)); }))].filter(Boolean));
+  };
+  const s = sheet(n ? nm + ' et «\u00a0' + g.name + '\u00a0»' : 'Timing de «\u00a0' + g.name + '\u00a0»', box); draw();
 }
 /** Nouveau bruit joué pendant le nœud ('@par'), ou en même temps que sa suite. `before` : inséré devant un bruit existant. */
 function addNoise(n, key, pos, before) {
@@ -518,17 +570,23 @@ function addNoise(n, key, pos, before) {
 }
 function noiseMenu(n, key, id) {
   const g = !openId && view === 'plan' && node(id) && rep(node(id)), box = g && !g.lines ? g : null, [o, k] = noiseList(n, key), ids = box ? (o[k] || []).filter(x => node(x) && rep(node(x)) === box) : [id];      // vers un groupe, le fil vaut pour tous ses bruits
-  menu(box ? '« ' + box.name + ' » en même temps' : 'En même temps', [
+  const wait = key === '@after', gr = group(node(id).g), nm = short(n), ph = '«\u00a0' + (snippet(node(id)) || title(node(id))) + '\u00a0»';
+  menu(wait ? ph + ' déclenche ' + nm : nm + ' déclenche ' + ph, [
+    (box || (gr && gr.id !== n.g)) && { label: 'Changer le moment', sub: 'Choisir une autre phrase du groupe', icon: 'link', fn: () => cueSheet(n, box || gr, { mode: wait ? 'out' : 'in', edit: { key, id } }) },
     box && { label: 'Entrer dans le groupe', icon: 'box', fn: () => enter(box.id) },
     { label: 'Ouvrir « ' + nameOf(id) + ' »', icon: 'pen', fn: () => openEditor(id) },
-    { label: 'Insérer un bruit avant', icon: 'wave', fn: () => addNoise(n, key, null, id) },
-    { label: box ? 'Détacher le groupe' : 'Détacher ce bruit', icon: 'cut', fn: () => { ids.forEach(x => W.dropFrom(...noiseList(n, key), x)); commit(); undoToast(box ? 'Groupe détaché' : 'Bruit détaché'); if (openId) drawEditor(); } }]);
+    wait && !openId && { label: 'Ouvrir « ' + nameOf(n.id) + ' »', icon: 'pen', fn: () => openEditor(n.id) },
+    !wait && { label: 'Insérer un bruit avant', icon: 'wave', fn: () => addNoise(n, key, null, id) },
+    { label: 'Détacher', sub: 'Retire seulement ce lien', icon: 'cut', fn: () => { W.dropFrom(...noiseList(n, key), id); commit(); undoToast('Lien détaché'); if (openId) drawEditor(); } },
+    ids.length > 1 && { label: 'Détacher tout le groupe', sub: 'Les ' + ids.length + ' liens entre ' + nm + ' et « ' + box.name + ' »', icon: 'cut', fn: () => { ids.forEach(x => W.dropFrom(...noiseList(n, key), x)); commit(); undoToast('Groupe détaché'); } }]);
 }
 function parMenu(n) {
   menu('Pendant ce nœud', [
     { label: 'Nouveau bruit en même temps', sub: 'Ajoutes-en autant que tu veux, ils jouent ensemble', icon: 'wave', fn: () => addNoise(n, '@par') },
     { label: 'Relier à un bruit existant', icon: 'link', fn: () => pickNode('Quel bruit ?', m => linkNoise(n, '@par', m.id), n.id) },
-    ...(n.par || []).map(id => ({ label: nameOf(id), sub: 'Déjà branché : ouvrir ou détacher', icon: 'go', fn: () => noiseMenu(n, '@par', id) }))]);
+    P.nodes.some(m => m.wall && m !== n) && { label: 'Attendre un bruit', sub: 'Ce nœud commence quand le bruit est passé', icon: 'link', fn: () => pickNode('Attendre quel bruit ?', m => { if (!m.wall) return toast('Choisis un nœud « Derrière le mur »'); setCue(n, m.id, 'out'); }, n.id) },
+    ...(n.par || []).map(id => ({ label: nameOf(id), sub: 'Déclenché par ce nœud', icon: 'go', fn: () => noiseMenu(n, '@par', id) })),
+    ...(n.after || []).map(id => ({ label: nameOf(id), sub: 'Attendu par ce nœud', icon: 'go', fn: () => noiseMenu(n, '@after', id) }))]);
 }
 /** Bruits branchés sur une sortie ou un nœud, dans l'écriture. */
 const noiseChips = (n, key) => { const [o, k] = noiseList(n, key); return (o[k] || []).map(id => h('button.chip.sm.wv', { onclick: () => noiseMenu(n, key, id) }, icon('wave'), h('span', { style: 'max-width:230px' }, nameOf(id)))); };
@@ -559,6 +617,7 @@ function groupMenu(g, inside) {
   const out = W.upOf(g), n = W.members(P, g).length, first = W.entryOf(P, g);
   menu(g.name, [
     !inside && { label: 'Entrer dans le groupe', sub: 'Ou touche la carte deux fois', icon: 'box', fn: () => enter(g.id) },
+    W.members(P, g).some(m => m.wall) && { label: 'Voir le timing', sub: 'Les phrases, et les nœuds du récit en face', icon: 'wave', fn: () => cueSheet(null, g) },
     first && { label: 'Lire à partir d\'ici', icon: 'play', fn: () => startPlay(first.id) },
     { label: 'Renommer', icon: 'pen', fn: () => ask('Nom du groupe', g.name, v => { g.name = v; commit(); if (gid) buildPlan(); else drawPlan(); }) },
     ...(inside ? [] : clipMenu([g.id])),
@@ -670,7 +729,9 @@ function drawEditor(top, focus) {
     h('div.from', null, h('span.dim.sm', null, from.length ? 'Vient de' : n.trig && (n.trig.debut || n.trig.lieu || n.trig.si) ? 'Se lance tout seul' : 'Rien n\'y mène encore'), from.map(m => h('button.chip.sm', { onclick: () => openEditor(m.id) }, h('span', { style: 'max-width:190px' }, title(m))))),
     n.wall && h('div.murtag', null, icon('wave'), h('span', null, 'Derrière le mur : en gris à la lecture')),
     linesEl(n, n.lines, true),
-    h('div.wvbox', null, h('span', null, 'Derrière le mur, en même temps'), h('div.chips', null, noiseChips(n, '@par'), h('button.chip.sm.add', { onclick: () => addNoise(n, '@par') }, icon('plus'), 'Bruit'), P.nodes.some(m => m.wall && m !== n) && h('button.chip.sm.add', { onclick: () => pickNode('Quel bruit ?', m => linkNoise(n, '@par', m.id), n.id) }, icon('link'), 'Existant'))),
+    h('div.wvbox', null, h('span', null, 'Derrière le mur, en même temps'), h('div.chips', null, noiseChips(n, '@par'), h('button.chip.sm.add', { onclick: () => addNoise(n, '@par') }, icon('plus'), 'Bruit'), P.nodes.some(m => m.wall && m !== n) && h('button.chip.sm.add', { onclick: () => pickNode('Quel bruit ?', m => linkNoise(n, '@par', m.id), n.id) }, icon('link'), 'Existant')),
+      n.after && [h('span', { style: 'padding-top:10px' }, 'Commence après'), h('div.chips', null, noiseChips(n, '@after'))],
+      P.nodes.some(m => (m.after || []).includes(n.id)) && [h('span', { style: 'padding-top:10px' }, 'Déclenche'), h('div.chips', null, P.nodes.filter(m => (m.after || []).includes(n.id)).map(m => h('button.chip.sm.wv', { onclick: () => noiseMenu(m, '@after', n.id) }, icon('go'), h('span', { style: 'max-width:230px' }, nameOf(m.id)))))]),
     h('h2', null, 'Et ensuite'),
     h('div.seg', { role: 'tablist' }, [['next', 'Suite'], ['choix', 'Choix'], ['cond', 'Condition'], ['bulles', 'Bulles']].map(([k, t]) => h('button' + (n.exit === k ? '.on' : ''), { role: 'tab', 'aria-selected': String(n.exit === k), onclick: () => { setExit(n, k); commit(); drawEditor(); } }, t))),
     n.exit === 'next' ? destEl(n, 'main') : exitEl(n),

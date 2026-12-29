@@ -85,7 +85,7 @@ function* run(id, S) {
       else if (l.t === 'jalon' && l.name) { const v = val(l.val || 'vrai', true), o = S.f[l.name]; S.f[l.name] = l.op === '+=' ? (+o || 0) + +v : l.op === '-=' ? (+o || 0) - +v : v; yield { k: 'fx', text: l.name + ' = ' + (S.f[l.name] === true ? 'vrai' : S.f[l.name] === false ? 'faux' : S.f[l.name]) }; }
       else if (l.t === 'emo') { for (const a in l.ax) S.ax[a] = Math.max(-1, Math.min(1, Math.round((S.ax[a] + l.ax[a]) * 1000) / 1000)); yield { k: 'fx', text: lineText(l) }; }
       else if (l.t === 'lieu') { S.lieu = l.place; yield { k: 'fx', text: lineText(l) }; }
-      else if (l.t === 'call') { if (node(l.to)) { const w = S.wall, r = yield* run(l.to, S); S.wall = w; if (r === 'fin') return 'fin'; } }
+      else if (l.t === 'call') { if (node(l.to)) { const w = S.wall, a = S.at; S.stack.push(a); const r = yield* run(l.to, S); S.stack.pop(); S.wall = w; S.at = a; if (r === 'fin') return 'fin'; } }
       else if (l.t === 'act') yield { k: 'act', who: l.who, text: lineText(l) };
       else if (l.t === 'tel') yield { k: 'tel', out: l.dir === 'out', who: l.who, text: fill(l.text), tags: l.tags };
       else if (l.t === 'raw') { const m = /^\s*mur\s+\S+\s+"((?:[^"\\]|\\.)*)"[^\n]*$/i.exec(l.text); yield m ? { k: 'son', text: plain(fill(m[1])) } : { k: 'fx', text: l.text }; }
@@ -93,11 +93,15 @@ function* run(id, S) {
     }
   }
   /* Bruits en parallèle : chacun avance d'une phrase à chaque phrase du récit (voir flow). */
-  const launch = (list, at) => (list || []).forEach(x => { if (node(x) && S.threads.length < 12 && (at || !S.heard.has(x))) S.threads.push({ it: noise(x), at }); });
+  const launch = (list, at) => (list || []).forEach(x => { if (node(x) && S.threads.length < 12 && (at || !S.heard.has(x))) S.threads.push({ it: noise(x), at, cur: x, first: true }); });
+  S.start = x => { const t = { it: noise(x), at: null, cur: x, first: true }; S.threads.push(t); return t; };
+  /* Lance les bruits d'un nœud ; ceux d'une piste déjà en route sont rejoints (voir sync). */
+  function* fire(list, at) { for (const x of list || []) if (node(x) && !(yield { k: 'sync', x })) launch([x], at); }
   function* noise(id) {
     const seen = new Set(); let c = id;
     while (true) {
       const n = node(c); if (!n || !n.wall || seen.has(c)) return;
+      yield { k: 'gate', id: c };
       seen.add(c); S.heard.add(c); S.f['vu.' + n.label] = true; launch(n.par, null);
       yield* lines(n.lines.filter(l => l.t !== 'call'));
       let q = n;
@@ -109,7 +113,9 @@ function* run(id, S) {
   while (true) {
     const n = node(cur); if (!n) { S.todo = true; return 'fin'; }
     if (++guard > 500) { yield { k: 'fx', text: 'Boucle sans fin entre des nœuds : test arrêté.' }; return 'fin'; }
-    S.f['vu.' + n.label] = true; S.at = n.id; S.wall = !!n.wall; launch(n.par, n.id);
+    S.f['vu.' + n.label] = true; S.at = n.id; S.wall = !!n.wall; S.done.add(n.id);
+    for (const x of n.after || []) if (node(x)) yield { k: 'sync', x, incl: true };
+    yield* fire(n.par, n.id);
     if ((yield* lines(n.lines)) === 'fin') return 'fin';
     let to, way = n;
     if (n.exit === 'next') to = n.to;
@@ -130,7 +136,7 @@ function* run(id, S) {
         to = b.to === '@suite' ? n.to : b.to; if (b.to !== '@suite') way = b;
       }
     }
-    launch(way.also, null);
+    S.left.add(n.id); yield* fire(way.also, null);
     if (to === '@retour') return 'retour';
     if (to === '@fin') return 'fin';
     cur = to;
@@ -138,7 +144,7 @@ function* run(id, S) {
 }
 /** Prépare une lecture ({ id, inputs }) et rejoue les choix déjà faits. */
 function begin(play) {
-  const S = { f: {}, ax: Object.fromEntries(Object.keys(W.AXES).map(k => [k, 0])), lieu: '', at: play.id, threads: [], heard: new Set() };
+  const S = { f: {}, ax: Object.fromEntries(Object.keys(W.AXES).map(k => [k, 0])), lieu: '', at: play.id, threads: [], heard: new Set(), done: new Set(), left: new Set(), stack: [], ix: cueIndex(play.id) };
   Object.assign(play, { S, log: [], it: run(play.id, S), wait: null, over: false });
   flow(play);
   for (let k = 0; k < play.inputs.length; k++) {
@@ -149,23 +155,60 @@ function begin(play) {
   }
 }
 const seen = k => k === 'say' || k === 'tel' || k === 'act' || k === 'son';
-/** Fait entendre une phrase d'un bruit ; faux quand il est fini. */
-function beat(play, t) {
+/** Repères entre le récit et les bruits : pour chaque bruit, les nœuds qui le déclenchent ou qui l'attendent. */
+function cueIndex(start) {
+  const sc = W.scope(getP(), start), at = new Map(), put = (x, c) => at.set(x, [...(at.get(x) || []), c]);
+  P.nodes.forEach(n => {
+    if (!sc.main.has(n.id)) return; (n.after || []).forEach(x => put(x, { n: n.id, wait: true })); (n.par || []).forEach(x => put(x, { n: n.id })); W.ports(n).forEach(q => (W.holder(n, q.key).also || []).forEach(x => put(x, { n: n.id, also: true })));
+  });
+  return { at, pred: sc.pred, head: sc.head };
+}
+/** Nœuds du récit encore devant nous, y compris après les retours d'appel. */
+function ahead(S) {
+  const k = S.at + '|' + S.stack.join(); if (S.reachKey === k) return S.reach; const R = new Set(), Q = [S.at, ...S.stack];
+  while (Q.length) { const n = node(Q.pop()); if (!n || R.has(n.id)) continue; R.add(n.id); W.ports(n).forEach(q => { if (q.to) Q.push(q.to); }); W.eachLines(n, ls => ls.forEach(l => { if (l.t === 'call' && l.to) Q.push(l.to); })); }
+  S.reachKey = k; return S.reach = R;
+}
+/** Un bruit lié à un nœud qui n'est pas encore arrivé patiente, tant que ce nœud peut encore arriver. */
+function held(S, x, first) {
+  if (S.end) return false; const c = (S.ix.at.get(x) || []).filter(c => c.wait || !first); if (!c.length || c.some(c => (c.also ? S.left : S.done).has(c.n))) return false;
+  const R = ahead(S); return c.some(c => R.has(c.n));
+}
+/** Amène une piste jusqu'au bruit x, sans le jouer (le nœud le déclenche) ou en le jouant (le nœud l'attendait). */
+function sync(play, { x, incl }) {
+  const S = play.S; if (S.heard.has(x)) return !!incl || S.ix.pred.has(x);
+  const leads = t => { const seen = new Set(), Q = t.gate ? [t.gate] : [t.cur]; while (Q.length) { const c = Q.pop(), n = node(c); if (c === x) return true; if (!n || !n.wall || seen.has(c)) continue; seen.add(c); W.ports(n).forEach(q => { if (q.to) Q.push(q.to); }); } return false; };
+  let t = S.threads.find(leads); if (!t) { const o = S.ix.head(x), hd = o && !S.heard.has(o.id) ? o.id : null; if (!hd && !incl) return false; t = S.start(hd || x); }
+  for (let i = 0; i < 400 && S.threads.includes(t) && t.gate !== x; i++) beat(play, t, x);
+  if (t.gate !== x || !S.threads.includes(t)) return !!incl;
+  if (incl) { t.gate = null; t.first = false; t.cur = x; while (beat(play, t, '*')); } return true;
+}
+/** Fait entendre une phrase d'un bruit ; faux quand il est fini ou qu'il patiente. `stop` : avance sans patienter, jusqu'à ce bruit ('*' : le suivant). */
+function beat(play, t, stop) {
   const S = play.S;
-  for (let i = 0; i < 200; i++) { const x = t.it.next(); if (x.done) { S.threads = S.threads.filter(o => o !== t); return false; } play.log.push({ ...x.value, w: true, par: true }); if (seen(x.value.k)) return true; }
+  for (let i = 0; i < 200; i++) {
+    if (t.gate) { if (stop ? stop === '*' || t.gate === stop : held(S, t.gate, t.first)) return false; t.cur = t.gate; t.gate = null; t.first = false; }
+    const x = t.it.next(); if (x.done) { S.threads = S.threads.filter(o => o !== t); return false; }
+    if (x.value.k === 'gate') { t.gate = x.value.id; continue; }
+    play.log.push({ ...x.value, w: true, par: true }); if (seen(x.value.k)) return true;
+  }
   return false;
 }
 /** Pendant un choix : la phrase suivante, chaque bruit à son tour ; faux quand il n'y a plus rien à entendre. */
 function step(play) {
-  const S = play.S;
-  while (S.threads.length) { const t = S.threads[0]; if (beat(play, t)) { S.threads.push(S.threads.shift()); play.live++; return true; } if (S.threads[0] === t) S.threads.shift(); }
+  const S = play.S, tried = new Set(); let t;
+  while ((t = S.threads.find(o => !tried.has(o)))) { tried.add(t); if (beat(play, t)) { if (S.threads.includes(t)) S.threads = [...S.threads.filter(o => o !== t), t]; play.live++; return true; } }
   return false;
 }
 /** Déroule tout le récit jusqu'au prochain choix, ou jusqu'à la fin. */
 function flow(play, input) {
   const S = play.S, pump = () => [...S.threads].forEach(t => beat(play, t));
   let r = play.it.next(input), mark = play.log.length;
-  while (!r.done && r.value.k !== 'choice') { play.log.push({ ...r.value, w: S.wall }); mark = play.log.length; if (seen(r.value.k)) pump(); r = play.it.next(); }
+  while (!r.done && r.value.k !== 'choice') {
+    if (r.value.k === 'sync') { r = play.it.next(sync(play, r.value)); continue; }
+    play.log.push({ ...r.value, w: S.wall }); mark = play.log.length; if (seen(r.value.k)) pump(); r = play.it.next();
+  }
+  if (r.done) S.end = true;
   if (r.done) for (let i = 0; i < 400 && S.threads.length; i++) pump();      // à la fin, les bruits en cours se terminent
   play.over = !!r.done; play.wait = r.done ? null : r.value; play.mark = mark; play.live = 0;
   if (!r.done && play.log.length === mark) step(play);      // devant un choix, ils continuent en direct (voir scene)
@@ -210,7 +253,7 @@ return { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pr
 /* ---------- Partage en lecture ---------- */
 /** Ne garde que ce qui se lit : ni notes, ni commandes, ni nœuds inaccessibles depuis `start`. */
 function readable(P, start) {
-  const by = new Map(P.nodes.map(n => [n.id, n])), ids = new Map(), out = [], todo = [start];
+  const by = new Map(P.nodes.map(n => [n.id, n])), ids = new Map(), out = [], todo = [start], sc = W.scope(P, start);
   const ref = to => { if (!to || to[0] === '@') return to || null; if (!by.has(to)) return null; if (!ids.has(to)) { ids.set(to, 'n' + ids.size); todo.push(to); } return ids.get(to); };
   const acts = new Map(), chars = new Set(), places = new Set();
   const link = l => { W.named(P, l.text || '').forEach(x => chars.add(x)); const t = (l.tags || []).filter(x => x[0] === 'l' && P.places.includes(x.slice(2))); t.forEach(x => places.add(x.slice(2))); return t.length ? t : undefined; };
@@ -231,7 +274,8 @@ function readable(P, start) {
     if (n.exit === 'next' || n.exit === 'bulles') m.to = ref(n.to);
     if (n.exit === 'bulles') m.dur = n.dur;
     const list = a => { const x = (a || []).map(ref).filter(Boolean); return x.length ? x : undefined; };
-    m.par = list(n.par); if (n.exit === 'next' || n.exit === 'bulles') m.also = list(n.also);
+    if (sc.main.has(n.id)) [...W.noisesOf(n), ...(n.after || [])].forEach(x => { const o = by.has(x) && sc.head(x); if (o) ref(o.id); });
+    m.par = list(n.par); m.after = list(n.after); if (n.exit === 'next' || n.exit === 'bulles') m.also = list(n.also);
     if (n.exit !== 'next') n.branches.forEach(link);
     if (n.exit !== 'next') m.branches = n.branches.map(b => ({ text: b.text || undefined, cond: b.cond || undefined, sinon: b.sinon || undefined, color: n.exit === 'bulles' ? b.color : undefined, tint: (n.exit === 'choix' && b.tint) || undefined, lines: lines(b.lines), to: ref(b.to), also: list(b.also) }));
     out.push(m);
