@@ -176,7 +176,9 @@ function ports(n) {
 }
 /** Porteur d'une sortie : le nœud lui-même ou l'une de ses options. Il a `to` (la suite) et `also`
     (des bruits qui démarrent en même temps que cette suite). `n.par` : bruits joués pendant le nœud.
-    `n.after` : bruits que le nœud attend pour commencer. */
+    `n.after` : bruits que le nœud attend pour commencer.
+    `n.loop` : { back, until } sur un bruit : après lui, la piste reprend à `back` (lui-même par défaut), jusqu'à ce
+    qu'un des nœuds `until` arrive ; sans `until`, jusqu'à ce que le bruit suivant soit déclenché, ou jusqu'à la fin. */
 const holder = (n, key) => key === 'main' ? n : n.branches.find(b => b.id === key);
 const holders = n => [n, ...n.branches];
 function setPort(n, key, to) { const h = holder(n, key); h.to = to; if (!to && h.also && h.also.length) { h.to = h.also.shift(); if (!h.also.length) delete h.also; } }
@@ -188,7 +190,7 @@ const noisesOf = n => [...(n.par || []), ...ports(n).flatMap(q => holder(n, q.ke
 function mapRefs(p, fix) {
   p.nodes.forEach(n => {
     const list = (o, k) => { if (!o[k]) return; o[k] = [...new Set(o[k].map(fix).filter(Boolean))]; if (!o[k].length) delete o[k]; };
-    list(n, 'par'); list(n, 'after');
+    list(n, 'par'); list(n, 'after'); if (n.loop) { list(n.loop, 'until'); if (n.loop.back) { n.loop.back = fix(n.loop.back); if (!n.loop.back) delete n.loop.back; } }
     holders(n).forEach(h => { h.to = fix(h.to); list(h, 'also'); if (!h.to && h.also) { h.to = h.also.shift(); if (!h.also.length) delete h.also; } });
     eachLines(n, ls => ls.forEach(l => { if (l.t === 'call') l.to = fix(l.to); }));
   });
@@ -205,6 +207,12 @@ function threads(p) {
   p.nodes.forEach(n => { if (!n.wall || n.trig || (!inc.has(n.id) && !(cue.size && tied(n)))) add(n.id); });
   while (Q.length) { const n = by.get(Q.shift()); ports(n).forEach(q => add(q.to)); calls(n).forEach(add); }
   return new Set(p.nodes.filter(n => n.wall && !main.has(n.id)).map(n => n.id));
+}
+/** Bruits répétés par la boucle que porte n, dans l'ordre. */
+function loopBody(p, n) {
+  if (!n.loop) return []; const back = n.loop.back || n.id, up = new Map([[n.id, null]]), Q = [n.id];
+  while (Q.length && !up.has(back)) { const c = Q.shift(); p.nodes.forEach(m => { if (m.wall && !up.has(m.id) && ports(m).some(q => q.to === c)) { up.set(m.id, c); Q.push(m.id); } }); }
+  const out = []; for (let c = up.has(back) ? back : n.id; c; c = up.get(c)) out.push(c); return out;
 }
 /** Ce qu'on peut rencontrer en lisant depuis `start` : `main`, le récit ; `ids`, avec les bruits ; `pred`, les bruits
     qui en suivent un autre ; `head(x)`, le début d'une piste que personne ne lance et qui mène à x (ou null). */
@@ -265,6 +273,7 @@ function dropNode(p, n) {
   const t = next && isRef(next) && p.nodes.find(m => m.id === next);
   /* Dans une piste de bruits, le suivant prend la place ; les bruits qu'il lançait passent à la suite. */
   p.nodes.forEach(m => [[m, 'par'], [m, 'after'], ...holders(m).map(h => [h, 'also'])].forEach(([o, key]) => { if (!o[key] || !o[key].includes(n.id)) return; if (t && t.wall && !o[key].includes(t.id)) { o[key] = o[key].map(x => x === n.id ? t.id : x); k++; } else dropFrom(o, key, n.id); }));
+  p.nodes.forEach(m => { const l = m.loop; if (!l) return; const nx = isRef(next) ? next : null; if (l.until && l.until.includes(n.id)) { l.until = [...new Set(l.until.map(x => x === n.id ? nx : x).filter(Boolean))]; if (!l.until.length) delete l.until; } if (l.back === n.id) { if (nx && nx !== m.id) l.back = nx; else delete l.back; } });
   if (t) noisesOf(n).forEach(x => { if (x !== t.id && x !== n.id) addTo(t, 'par', x); });
   if (t && n.trig && !t.trig) t.trig = n.trig;                      // le début de l'histoire passe au nœud suivant
   removeNodes(p, [n.id]);
@@ -339,6 +348,7 @@ function writeNode(p, n, set, gs) {
     const def = g => { if (!g || gs.has(g.id)) return; def(groupOf(p, g.up)); gs.set(g.id, gs.size + 1); out.push('#@groupe ' + gs.get(g.id) + ' ' + Math.round(g.x) + ',' + Math.round(g.y) + (g.up ? ' <' + gs.get(g.up) : '') + ' ' + String(g.name).replace(/\s+/g, ' ').trim()); };
     def(groupOf(p, n.g)); if (gs.has(n.g)) out.push('# @groupe ' + gs.get(n.g));
   }
+  if (n.wall && n.loop) out.push('# @boucle ' + (labelOf(p, n.loop.back || n.id) || n.label) + ((n.loop.until || []).length ? ' > ' + n.loop.until.map(x => labelOf(p, x)).filter(Boolean).join(' ') : ''));
   if (n.after && n.after.length) out.push('# @apres ' + n.after.map(x => labelOf(p, x)).filter(Boolean).join(' '));
   if (n.par && n.par.length) out.push('# @avec ' + n.par.map(x => labelOf(p, x)).filter(Boolean).join(' '));
   const t = n.trig;
@@ -536,6 +546,7 @@ function importFile(p, path, text) {
         if (/^#\s*@mur$/.test(it.comment)) { n.wall = true; return false; }
         const gd = /^#@groupe (\d+) (-?\d+),(-?\d+)(?: <(\d+))?(?: (.*))?$/.exec(it.comment); if (gd) { const g = grp(gd[1]); g.x = +gd[2]; g.y = +gd[3]; if (gd[4] && gd[4] !== gd[1]) g.up = grp(gd[4]).id; if (gd[5]) g.name = gd[5]; return false; }
         const gn = /^#\s*@groupe (\d+)$/.exec(it.comment); if (gn) { n.g = grp(gn[1]).id; return false; }
+        const wb = /^#\s*@boucle\s+(\S+)(?:\s*>\s*(.+))?$/.exec(it.comment); if (wb) { n.loop = {}; if (cleanLabel(wb[1]) !== n.label) n.loop.back = '#' + cleanLabel(wb[1]); if (wb[2]) n.loop.until = wb[2].trim().split(/\s+/).map(x => '#' + cleanLabel(x)); return false; }
         const wa = /^#\s*@apres\s+(.+)$/.exec(it.comment); if (wa) { n.after = wa[1].trim().split(/\s+/).map(x => '#' + cleanLabel(x)); return false; }
         const w = /^#\s*@avec\s+(.+)$/.exec(it.comment); if (w) { n.par = w[1].trim().split(/\s+/).map(x => '#' + cleanLabel(x)); return false; }
         const m = /^#@ (-?\d+),(-?\d+)(?: (.*))?$/.exec(it.comment);
@@ -727,6 +738,7 @@ function inOrder(ms) {
 function cues(p, g) {
   const ms = members(p, g), set = new Set(ms.map(n => n.id)), at = new Map(), put = (x, c) => { if (set.has(x)) at.set(x, [...(at.get(x) || []), { x, ...c }]); };
   p.nodes.forEach(n => { if (set.has(n.id)) return; (n.par || []).forEach(x => put(x, { n: n.id, key: '@par', dir: 'in' })); ports(n).forEach(q => (holder(n, q.key).also || []).forEach(x => put(x, { n: n.id, key: q.key, dir: 'in' }))); });
+  ms.forEach(m => { if (m.wall && m.loop) (m.loop.until || []).forEach(k => { if (!set.has(k) && p.nodes.some(n => n.id === k)) put(m.id, { n: k, key: '@loop', dir: 'in' }); }); });
   p.nodes.forEach(n => { if (!set.has(n.id)) (n.after || []).forEach(x => put(x, { n: n.id, key: '@after', dir: 'out' })); });
   return at.size ? inOrder(ms).flatMap(n => at.get(n.id) || []) : [];
 }
@@ -882,13 +894,13 @@ function splitPhrases(p, n) {
   const seg = [[]]; let had = false;
   n.lines.forEach(l => { if (isPhrase(l)) { if (had) seg.push([]); had = true; } seg[seg.length-1].push(l); });
   if (seg.length < 2) return [];
-  const tail = { exit: n.exit, to: n.to, branches: n.branches, dur: n.dur, also: n.also }, made = []; let prev = n;
+  const tail = { exit: n.exit, to: n.to, branches: n.branches, dur: n.dur, also: n.also }, made = [], loop = n.loop && { ...n.loop, back: n.loop.back || n.id }; delete n.loop; let prev = n;
   n.lines = seg[0];
   seg.slice(1).forEach((ls, i) => {
     const m = newNode(p, n.file, { x: n.x + (i + 1) * (G.W + 110), y: n.y, lines: ls }); if (n.wall) m.wall = true; if (n.g) m.g = n.g;
     p.nodes.splice(p.nodes.indexOf(prev) + 1, 0, m); Object.assign(prev, { exit: 'next', branches: [], to: m.id, dur: '' }); delete prev.also; made.push(m); prev = m;
   });
-  Object.assign(prev, tail); if (!tail.also) delete prev.also; return made;
+  Object.assign(prev, tail); if (!tail.also) delete prev.also; if (loop) { if (loop.back === prev.id) delete loop.back; prev.loop = loop; } return made;
 }
 
 /* ---------- Conditions ---------- */
@@ -1030,6 +1042,7 @@ function check(p) {
       else if (okCond(b.cond)) cond(b.cond, b.text ? '« ' + b.text + ' »' : 'Condition ' + (i + 1));
     });
     noisesOf(n).forEach(x => { if (isRef(x)) reach.add(x); else E(n, 'Lance le bruit « ' + x.slice(1) + ' », qui n\'existe pas dans ce projet.'); });
+    if (n.wall && n.loop) { [n.loop.back, ...(n.loop.until || [])].forEach(x => { if (x && !isRef(x)) E(n, 'La boucle parle de « ' + x.slice(1) + ' », qui n\'existe pas dans ce projet.'); }); if (!thr.has(n.id)) W(n, 'Cette boucle ne joue qu\'une fois : aucun nœud ne lance ce bruit en parallèle du récit.'); }
     (n.after || []).forEach(x => { if (!isRef(x)) E(n, 'Attend le bruit « ' + x.slice(1) + ' », qui n\'existe pas dans ce projet.'); });
     ports(n).forEach(q => {
       if (isRef(q.to)) reach.add(q.to);
@@ -1053,6 +1066,6 @@ function check(p) {
   return out;
 }
 
-root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, TINTS, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, renumber, renameFile, upgradeNames, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS, holder, holders, addTo, dropFrom, noisesOf, threads, unpar, lineRows, splitPhrases, isPhrase, groupOf, upOf, repOf, isIn, members, peers, exits, itemHeight, entryOf, level, settle, makeGroup, dissolve, moveInto, moveOut, pruneGroups, withNoises, contents, moveTo, copyOf, pasteCopy, outsOf, unhook, hookEnds, scope, inOrder, cues, groupBody, STEP, GBODY };
+root.Wall = { COMMANDS, AXES, PALETTE, BUBBLES, TINTS, G, fold, slug, cleanLabel, uid, newProject, newNode, newBranch, newLine, isRef, ports, setPort, eachLines, renameLabel, autoLabel, uniqueLabel, removeNodes, dropNode, resolveRefs, writeNode, writeFile, writeCharacters, lineCode, actionCode, needsWho, importFile, layout, nodeHeight, portY, shownLines, parseExpr, flagUse, check, filePrefix, renumber, renameFile, upgradeNames, addPlace, placeUse, renamePlace, lineRefs, nodeRefs, refNodes, countName, replaceName, dropTag, named, tintPlaces, placeWord, segments, PLACE_COLORS, holder, holders, addTo, dropFrom, noisesOf, threads, unpar, lineRows, splitPhrases, isPhrase, groupOf, upOf, repOf, isIn, members, peers, exits, itemHeight, entryOf, level, settle, makeGroup, dissolve, moveInto, moveOut, pruneGroups, withNoises, contents, moveTo, copyOf, pasteCopy, outsOf, unhook, hookEnds, scope, loopBody, inOrder, cues, groupBody, STEP, GBODY };
 if (typeof module !== 'undefined') module.exports = root.Wall;
 })(typeof window !== 'undefined' ? window : globalThis);

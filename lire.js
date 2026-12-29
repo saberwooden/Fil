@@ -3,15 +3,17 @@
 (() => {
 'use strict';
 let P = null, play = null, key = '';
-const L = window.Lecteur(() => P), { h, inked, begin, pickOpt, scene } = L, view = document.getElementById('view');
+const L = window.Lecteur(() => P), { h, inked, begin, pickOpt, scene, reveal, revealFrom } = L, view = document.getElementById('view');
 const hash = s => { let a = 5381; for (let i = 0; i < s.length; i++) a = (a * 33 ^ s.charCodeAt(i)) >>> 0; return a.toString(36); };
 
 function open(d) {
   P = window.Lecteur.revive(d); document.title = P.name; key = 'fil-lu:' + hash(JSON.stringify(d));
+  if (d.prog && !mode.own) mode.prog = true;      // l'auteur a choisi cet affichage ; le lecteur peut en changer
   let inputs = []; try { const v = JSON.parse(localStorage.getItem(key)); if (Array.isArray(v)) inputs = v; } catch (e) {}
   inputs.length ? cover(inputs) : start([]);
 }
-function start(inputs) { play = { id: P.start, inputs }; begin(play); draw(); }
+const { mode, setMode } = window.Lecteur;
+function start(inputs) { play = { id: P.start, inputs, fresh: !inputs.length }; begin(play); draw(); }
 function cover(inputs) {
   view.replaceChildren(h('div.page.stack', { style: 'align-content:center' }, h('h1', { style: 'margin-bottom:14px' }, P.name),
     h('button.btn', { onclick: () => start(inputs) }, 'Reprendre la lecture'), h('button.btn.alt', { onclick: () => start([]) }, 'Recommencer')));
@@ -19,12 +21,13 @@ function cover(inputs) {
 function draw() {
   try { localStorage.setItem(key, JSON.stringify(play.inputs)); } catch (e) {}
   const { ps, pick, live } = scene(play, false), w = play.wait;
-  const back = () => { play.inputs.pop(); begin(play); draw(); }, again = () => start([]);
+  const back = () => { play.inputs.pop(); play.rev = null; begin(play); draw(); }, again = () => start([]);
   const end = w ? h('div.choices', null, w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : '') + (o.tint ? '.t-' + o.tint : ''), { onclick: () => { pickOpt(play, i); draw(); } }, h('span', null, inked(o.text)))))
     : h('div.choices.stack', null, h('p.endw', null, play.S.todo ? 'À suivre…' : 'Fin'), play.inputs.length > 0 && h('button.btn', { onclick: back }, 'Changer le dernier choix'), h('button.btn.alt', { onclick: again }, 'Relire depuis le début'));
   const pg = h('div.page.read', null, h('div.log', null, !play.inputs.length && h('h1', { style: 'margin-bottom:20px' }, P.name), ps), live, end);
-  view.replaceChildren(h('div.rbar', null, h('span', { style: 'text-align:left;padding-left:12px' }, P.name), play.inputs.length > 0 && h('button', { style: 'width:auto;padding:0 12px;font-weight:700;color:var(--accent)', onclick: back }, 'Revenir')), pg);
+  view.replaceChildren(h('div.rbar', null, h('span', { style: 'text-align:left;padding-left:12px' }, P.name), h('button', { style: 'width:auto;padding:0 12px;font-weight:700;color:var(--accent)', onclick: () => { setMode({ prog: !mode.prog }); if (mode.prog) play.fresh = true; draw(); } }, mode.prog ? 'Tout le texte' : 'Au fil'), play.inputs.length > 0 && h('button', { style: 'width:auto;padding:0 12px;font-weight:700;color:var(--accent)', onclick: back }, 'Revenir')), pg);
   pg.scrollTop = pick ? pick.offsetTop - 60 : 0;
+  const from = revealFrom(play, ps, pick); if (from >= 0) reveal(play, pg, ps, [live, end], from);
 }
 function choosePage(msg) {
   const inp = h('input', { type: 'file', hidden: true, onchange: async () => {

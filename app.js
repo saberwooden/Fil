@@ -2,7 +2,7 @@
 {
 'use strict';
 const W = window.Wall, G = W.G, NS = 'http://www.w3.org/2000/svg';
-const { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, pickOpt, scene } = window.Lecteur(() => P);
+const { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, pickOpt, scene, reveal, revealFrom } = window.Lecteur(() => P);
 const $ = (s, r = document) => r.querySelector(s);
 const inClaude = !!window.claude || /claudeusercontent|claude\.ai/.test(location.hostname);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -17,7 +17,7 @@ const ICON = {
   pin: 'M12 21c-4-5-6-8-6-11a6 6 0 0 1 12 0c0 3-2 6-6 11zM12 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z',
   find: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4.5 4.5', go: 'M5 12h14M13 6l6 6-6 6', trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', up: 'M12 19V5M6 11l6-6 6 6', dn: 'M12 5v14M6 13l6 6 6-6',
   link: 'M9 15 15 9M10.5 6.5l2-2a4.5 4.5 0 0 1 6.5 6.5l-2 2M13.5 17.5l-2 2A4.5 4.5 0 0 1 5 13l2-2', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', x: 'M6 6l12 12M18 6 6 18', stop: 'M6 6h12v12H6z', cut: 'M6 6l12 12M8 8a2.5 2.5 0 1 1-3.5-3.5A2.5 2.5 0 0 1 8 8zM8 16a2.5 2.5 0 1 0-3.5 3.5A2.5 2.5 0 0 0 8 16zM18 6 8 16', loop: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5',
-  fork: 'M4 12h6M10 12c4 0 3-6 9-6M10 12c4 0 3 6 9 6', cond: 'M12 4l8 8-8 8-8-8zM12 9v3.5M12 15.5h.01', bub: 'M4 11a7 6 0 0 1 14 0 7 6 0 0 1-10 5l-3 1 .7-2.6A6 6 0 0 1 4 11M19 18.5h.01M21 21h.01', text: 'M5 6h14M5 11h14M5 16h8', paste: 'M8 5H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2M9 3.5h6v3H9zM12 10.5v6M9.5 14l2.5 2.5 2.5-2.5', box: 'M4 8.5h16V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM6 5.5h12M8 2.5h8',
+  fork: 'M4 12h6M10 12c4 0 3-6 9-6M10 12c4 0 3 6 9 6', cond: 'M12 4l8 8-8 8-8-8zM12 9v3.5M12 15.5h.01', bub: 'M4 11a7 6 0 0 1 14 0 7 6 0 0 1-10 5l-3 1 .7-2.6A6 6 0 0 1 4 11M19 18.5h.01M21 21h.01', text: 'M5 6h14M5 11h14M5 16h8', loop: 'M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5M4 20v-4.5h4.5', stop: 'M7 7h10v10H7z', paste: 'M8 5H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2M9 3.5h6v3H9zM12 10.5v6M9.5 14l2.5 2.5 2.5-2.5', box: 'M4 8.5h16V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM6 5.5h12M8 2.5h8',
 };
 function icon(n) { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(NS, 'path'); p.setAttribute('d', ICON[n]); if (n === 'more' || n === 'list') p.setAttribute('stroke-width', '2.6'); s.append(p); return s; }
 const hush = () => $('#toast').classList.remove('on', 'tap');
@@ -293,7 +293,7 @@ function cardEl(n, bad) {
       return h('div.prt' + (hue ? '.hue' : ''), { 'data-port': q.key, style: hue ? '--c:' + hue : null },
         h('span', null, !b ? (n.exit === 'bulles' ? h('i', { style: 'font-style:normal;color:var(--dim)' }, 'Après les bulles' + (n.dur ? ' (' + n.dur + ' s)' : '')) : h('i', { style: 'font-style:normal;color:var(--dim)' }, 'Suite')) : n.exit === 'cond' ? (b.sinon ? 'Sinon' : 'Si ' + (b.cond || '…')) : b.text || '…'),
         m ? h('em', null, m + (m > 1 ? ' effets' : ' effet')) : null, stub, h('div.knob', { 'data-knob': q.key }));
-    }), planThr.has(n.id) ? null : h('div.knob.par', { 'data-knob': '@par', 'aria-label': 'Bruits en même temps' }));
+    }), planThr.has(n.id) ? null : h('div.knob.par', { 'data-knob': '@par', 'aria-label': 'Bruits en même temps' }), n.wall && n.loop && h('div.loopc', { 'data-loop': n.id }, icon('loop'), h('span', null, loopText(n))));
 }
 /** Nom court, pour les repères : « 009 », ou le titre. */
 const short = n => n.title || (/\.(\d+)$/.exec(n.label) || [0, title(n)])[1];
@@ -303,7 +303,7 @@ function groupEl(g, ms, bad) {
   return h('div.card.grp' + (start ? '.start' : '') + (ms.length && ms.every(n => n.wall) ? '.mur' : ''), { 'data-id': g.id, style: `left:${g.x}px;top:${g.y}px` },
     h('div.hd', null, icon('box'), h('span', null, g.name), bad && h('i.bad')),
     h('div.pv', null, h('div', null, h('b', null, ms.length + (ms.length > 1 ? ' nœuds' : ' nœud') + (nc ? ' · ' + nc + ' choix' : ''))), h('div', null, h('i', null, first ? snippet(first) || title(first) : 'Vide'))),
-    W.cues(P, g).map(c => { const o = h('b', null, short(node(c.n))), t = h('span', null, snippet(node(c.x)) || title(node(c.x))); return h('div.prt.cue.' + c.dir, { 'data-cn': c.n, 'data-ck': c.key, 'data-cx': c.x }, c.dir === 'in' ? [o, icon('go'), t] : [t, icon('go'), o]); }),
+    W.cues(P, g).map(c => { const o = h('b', null, short(node(c.n))), t = h('span', null, snippet(node(c.x)) || title(node(c.x))); if (c.key === '@loop') t.prepend('↻ '); return h('div.prt.cue.' + c.dir, { 'data-cn': c.n, 'data-ck': c.key, 'data-cx': c.x }, c.key === '@loop' ? [o, icon('stop'), t] : c.dir === 'in' ? [o, icon('go'), t] : [t, icon('go'), o]); }),
     W.exits(P, g, planThr).map((e, _, all) => {
       if (e.more) return h('div.prt', null, h('span.dim', null, '+ ' + e.more + ' autres à écrire'));
       if (!e.src.length) return h('div.prt', null, h('span.dim', null, e.wall ? 'Fin du bruit' : 'Fin'));
@@ -332,7 +332,7 @@ function toRow(x1, y1, x, y) { const r = rail(x1, y1, { x, y: y - G.HEAD / 2 });
 const parPoint = n => ({ x: n.x + G.W / 2, y: n.y + hOf(n) });
 function drawWires() {
   let s = '', m = '';
-  const side = (n, key, id, c) => { s += `<path class="w par" marker-end="url(#arp)" d="${c.d}"/>`; m += `<g class="mid par" data-from="${n.id}" data-key="${key}" data-noise="${id}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`; };
+  const side = (n, key, id, c) => { s += `<path class="w par" marker-end="url(#${key === '@loop' ? 'arq' : 'arp'})" d="${c.d}"/>`; m += `<g class="mid par" data-from="${n.id}" data-key="${key}" data-noise="${id}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`; };
   const wire = (n, key, a, t, hue) => {
     const c = curve(a.x, a.y, t.x, t.y + G.HEAD / 2); s += `<path class="w" d="${c.d}"${hue ? ` style="stroke:${hue}"` : ''}/>`;
     m += `<g class="mid" data-from="${n}" data-key="${key}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`;
@@ -347,6 +347,10 @@ function drawWires() {
       if (!own) { if (twice.has(k)) return; twice.add(k); }
       side(n, key, id, P0 ? curve(P0.x, P0.y, t.x, t.y + G.HEAD / 2) : rail(a.x, a.y, t));
     };
+    if (n.wall && n.loop) {
+      (n.loop.until || []).forEach(k => { const N = node(k), f = N && N.file === fileId && rep(N); if (f && !o.lines && f !== o) { const q = parPoint(f); side(N, '@loop', n.id, toRow(q.x, q.y, o.x, rowY(o, k, '@loop', n.id))); } });
+      const b = own && node(n.loop.back); if (b && b !== n && rep(b) === b) { const x0 = b.x + G.W / 2, x1 = n.x + G.W / 2, y = Math.max(...W.loopBody(P, n).map(node).filter(m => m && rep(m) === m).map(m => m.y + hOf(m))) + 28; s += `<path class="w par" marker-end="url(#arp)" d="M${x1} ${n.y + hOf(n)}V${y}H${x0}V${b.y + hOf(b) + 2}"/>`; }
+    }
     (n.after || []).forEach(id => { const t = tgt(id, o); if (t) side(n, '@after', id, curve(t.x + G.W, t.lines ? t.y + G.HEAD / 2 : rowY(t, n.id, '@after', id), o.x, o.y + G.HEAD / 2)); });
     (n.par || []).forEach(id => noise('@par', id));
     W.ports(n).forEach(q => {
@@ -355,7 +359,7 @@ function drawWires() {
     });
   });
   W.peers(P, fileId, gid).forEach(g => { if (g.lines) return; W.exits(P, g, planThr).forEach((e, i) => { const t = e.src.length && tgt(e.to, g); if (t) wire(e.src[0].n, e.src[0].key, { x: g.x + G.W, y: g.y + G.HEAD + W.groupBody(P, g) + i * G.ROW + G.ROW / 2 }, t, e.b && e.b.tint && W.TINTS[e.b.tint]); }); });
-  wires.innerHTML = '<defs><marker id="arp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8f7fe0"/></marker></defs>' + s + m + '<path class="w drag" id="dragw" d=""/>';
+  wires.innerHTML = '<defs><marker id="arp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8f7fe0"/></marker><marker id="arq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse"><path d="M1 1H9V9H1z" fill="#8f7fe0"/></marker></defs>' + s + m + '<path class="w drag" id="dragw" d=""/>';
 }
 
 function gestures() {
@@ -374,7 +378,7 @@ function gestures() {
     }
     if (pts.size > 2) return;
     const card = e.target.closest('.card'), knob = e.target.closest('[data-knob]'), hd = e.target.closest('.hd'), mid = e.target.closest('.mid');
-    st = { p, cx: cam.x, cy: cam.y, moved: false, id: card && card.dataset.id, card, key: (knob && knob.dataset.knob) || (e.target.closest('.stub') && e.target.closest('.prt').dataset.port), mid, from: e.target.closest('.src'), cue: e.target.closest('.cue') };
+    st = { p, cx: cam.x, cy: cam.y, moved: false, id: card && card.dataset.id, card, key: (knob && knob.dataset.knob) || (e.target.closest('.stub') && e.target.closest('.prt').dataset.port), mid, from: e.target.closest('.src'), cue: e.target.closest('.cue'), loop: e.target.closest('.loopc') };
     { const own = e.target.closest('[data-n]'); st.src = own ? own.dataset.n : st.id; }
     if (sel) { mode = 'pan'; return; }
     if (knob) mode = 'link'; else if (hd) { mode = 'move'; st.n = item(st.id); st.nx = st.n.x; st.ny = st.n.y; } else mode = 'pan';
@@ -416,6 +420,7 @@ function gestures() {
       if (st.mid && st.mid.dataset.noise) return noiseMenu(node(st.mid.dataset.from), st.mid.dataset.key, st.mid.dataset.noise);
       if (st.mid) return portMenu(node(st.mid.dataset.from), st.mid.dataset.key, true);
       if (st.key === '@par') return group(st.src) ? cueSheet(null, group(st.src)) : parMenu(node(st.src));
+      if (st.loop) return loopSheet(node(st.loop.dataset.loop));
       if (st.cue) return noiseMenu(node(st.cue.dataset.cn), st.cue.dataset.ck, st.cue.dataset.cx);
       if (st.key) return portMenu(node(st.src), st.key);
       if (group(st.id)) {      // un appui : le menu ; deux appuis : on entre
@@ -543,21 +548,52 @@ function cueSheet(n, g, { mode = 'in', key = '@par', edit, flow } = {}) {
   const phrase = m => snippet(m) || title(m), tag = c => h('button.tag.' + c.dir + (n && c.n === n.id ? '.me' : ''), { onclick: () => { s.close(); noiseMenu(node(c.n), c.key, c.x); } }, h('b', null, c.dir === 'in' ? short(node(c.n)) + ' déclenche' : 'déclenche ' + short(node(c.n))), snippet(node(c.n)) && h('span', null, snippet(node(c.n))));
   const take = m => {
     s.close(); if (!n) return openEditor(m.id);
+    if (mode === 'stop') { const L = list.find(x => x.loop && W.loopBody(P, x).includes(m.id)) || m; L.loop = L.loop || {}; W.addTo(L.loop, 'until', n.id); commit(); undoToast('La boucle s\'arrête à ' + nm); return; }
     if (!flow) return setCue(n, m.id, mode, edit);
     if (mode === 'in') return connect(n, key, m.id, m === W.entryOf(P, g) ? g : null);
     const ps = W.ports(m), q = ps.find(q => !q.to) || ps.find(q => q.to === '@fin') || ps[0]; q.to && q.to[0] !== '@' ? connect(m, q.key, n.id) : (W.setPort(m, q.key, n.id), commit()); 
   };
   const draw = () => {
-    const cur = n && key !== '@main' && !flow ? new Set(mode === 'in' ? W.noisesOf(n) : n.after || []) : new Set(), first = n && !flow && mode === 'in' && !edit;
+    const cur = n && key !== '@main' && !flow ? new Set(mode === 'stop' ? list.filter(m => m.loop && (m.loop.until || []).includes(n.id)).flatMap(m => W.loopBody(P, m)) : mode === 'in' ? W.noisesOf(n) : n.after || []) : new Set(), first = n && !flow && mode === 'in' && !edit;
     const main = first && key !== '@par' && !W.isRef(W.holder(n, key).to);
     box.replaceChildren(...[
-      n && h('div.seg', null, [['in', flow ? 'Mène à' : 'Déclenche'], ['out', flow ? 'Vient de' : 'Est déclenché par']].map(([k, t]) => h('button' + (mode === k ? '.on' : ''), { 'aria-pressed': String(mode === k), onclick: () => { mode = k; draw(); } }, t))),
-      h('p.dim', { style: 'margin:0 2px 10px;font-size:15px' }, !n ? 'Touche une phrase pour l\'ouvrir, ou une étiquette pour changer son moment.' : flow ? (mode === 'in' ? nm + ' mène au passage que tu touches.' : 'Le passage que tu touches mène à ' + nm + '.') : mode === 'in' ? 'La phrase que tu touches commence avec ' + nm + '.' : nm + ' commence juste après la phrase que tu touches.'),
+      n && h('div.seg', null, [['in', flow ? 'Mène à' : 'Déclenche'], ['out', flow ? 'Vient de' : 'Est déclenché par'], !flow && !edit && ['stop', 'Arrête']].filter(Boolean).map(([k, t]) => h('button' + (mode === k ? '.on' : ''), { 'aria-pressed': String(mode === k), onclick: () => { mode = k; draw(); } }, t))),
+      h('p.dim', { style: 'margin:0 2px 10px;font-size:15px' }, !n ? 'Touche une phrase pour l\'ouvrir, ou une étiquette pour changer son moment.' : flow ? (mode === 'in' ? nm + ' mène au passage que tu touches.' : 'Le passage que tu touches mène à ' + nm + '.') : mode === 'stop' ? 'La phrase que tu touches se répète jusqu\'à ' + nm + '.' : mode === 'in' ? 'La phrase que tu touches commence avec ' + nm + '.' : nm + ' commence juste après la phrase que tu touches.'),
       main && h('button.it', { onclick: () => { s.close(); connect(n, key, starts[0] || list[0].id, g); } }, icon('go'), h('span', null, 'Continuer l\'histoire dans ce groupe', h('small', null, 'Le groupe devient la suite de ' + nm))),
       first && starts.length > 1 && h('button.it', { onclick: () => { s.close(); starts.forEach(x => W.addTo(n, 'par', x)); commit(); undoToast('Tout le groupe est lancé'); } }, icon('wave'), h('span', null, 'Tout lancer en même temps', h('small', null, starts.length + ' bruits commencent avec ' + nm))),
-      h('div.time', null, list.map((m, i) => { const mine = cs.filter(c => c.x === m.id); return h('div.ph' + (starts.length > 1 && starts.includes(m.id) && i ? '.new' : ''), null, mine.filter(c => c.dir === 'in').map(tag), h('button.tx' + (cur.has(m.id) ? '.on' : ''), { onclick: () => take(m) }, h('small', null, short(m)), h('span', null, phrase(m))), mine.filter(c => c.dir === 'out').map(tag)); }))].filter(Boolean));
+      h('div.time', null, list.map((m, i) => { const mine = cs.filter(c => c.x === m.id && c.key !== '@loop'); return h('div.ph' + (starts.length > 1 && starts.includes(m.id) && i ? '.new' : ''), null, mine.filter(c => c.dir === 'in').map(tag), h('button.tx' + (cur.has(m.id) ? '.on' : ''), { onclick: () => take(m) }, h('small', null, short(m)), h('span', null, phrase(m))), m.loop && m.wall && h('button.tag.lp', { onclick: () => { s.close(); loopSheet(m); } }, icon('loop'), h('b', null, loopText(m)), (m.loop.until || []).length === 1 && node(m.loop.until[0]) && h('span', null, snippet(node(m.loop.until[0])))), mine.filter(c => c.dir === 'out').map(tag)); }))].filter(Boolean));
   };
   const s = sheet(n ? nm + ' et «\u00a0' + g.name + '\u00a0»' : 'Timing de «\u00a0' + g.name + '\u00a0»', box); draw();
+}
+/* ---------- Boucles ---------- */
+/** Le bruit suivant est-il lié à un nœud du récit ? La boucle s'arrête alors d'elle-même. */
+const nextCue = m => { const t = node(m.to); return t && t.wall ? P.nodes.find(k => !k.wall && (W.noisesOf(k).includes(t.id) || (k.after || []).includes(t.id))) : null; };
+function loopText(m) {
+  const u = ((m.loop || {}).until || []).map(node).filter(Boolean), b = node(m.loop.back), c = nextCue(m);
+  return (b && b !== m ? 'reprend à ' + short(b) + ', ' : 'se répète ') + 'jusqu\'à ' + (u.length ? u.map(short).join(' ou ') : c ? short(node(m.to)) : 'la fin');
+}
+function loopSheet(m) {
+  const box = h('div'), s = sheet('Boucle', box), save = () => { commit(); draw(); if (openId) drawEditor(); }; if (!m.loop) { m.loop = {}; commit(); if (openId) drawEditor(); }
+  const before = []; for (let c = m, i = 0; i < 40; i++) { const b = P.nodes.find(k => k.wall && k !== c && k !== m && !before.includes(k) && W.ports(k).some(q => q.to === c.id)); if (!b) break; before.push(b); c = b; }
+  const draw = () => {
+    const body = W.loopBody(P, m).map(node), u = (m.loop.until || []).map(node).filter(Boolean), c = nextCue(m), t = node(m.to);
+    const opt = (on, ic, l, sub, fn) => h('button.it' + (on ? '.sel' : ''), { 'aria-pressed': String(on), onclick: fn }, icon(ic), h('span', null, l, sub && h('small', null, sub)), on && icon('check'));
+    box.replaceChildren(
+      h('div.time', { style: 'margin-bottom:14px' }, body.map(b => h('div.ph', null, h('div.tx', null, h('small', null, short(b)), h('span', null, snippet(b) || title(b))))), h('div.tag.lp', null, icon('loop'), h('b', null, loopText(m)))),
+      ...(before.length ? [h('h2', null, 'Reprend à'), h('div.chips', null, [m, ...before].slice(0, 20).map(b => h('button.chip.sm' + ((m.loop.back || m.id) === b.id ? '.on' : ''), { onclick: () => { if (b === m) delete m.loop.back; else m.loop.back = b.id; save(); } }, h('span', { style: 'max-width:210px' }, b === m ? 'Cette phrase seulement' : short(b) + ' · ' + (snippet(b) || title(b))))))] : []),
+      h('h2', null, 'Jusqu\'à'),
+      opt(!u.length, c ? 'wave' : 'stop', c ? 'La phrase suivante' : 'La fin de la scène', c ? '«\u00a0' + (snippet(t) || title(t)) + '\u00a0», liée à ' + short(c) : null, () => { delete m.loop.until; save(); }),
+      ...u.map(n => opt(true, 'text', title(n), snippet(n), () => { W.dropFrom(m.loop, 'until', n.id); save(); })),
+      h('button.it', { onclick: () => pickNode('La boucle s\'arrête quand arrive…', n => { W.addTo(m.loop, 'until', n.id); save(); }, m.id) }, icon('plus'), h('span', null, u.length ? 'Ou un autre nœud' : 'Un nœud', h('small', null, 'Un dialogue, un choix, un autre bruit, dans le groupe ou en dehors'))),
+      h('button.btn', { style: 'margin-top:14px', onclick: () => s.close() }, 'Terminé'),
+      h('button.btn.alt', { style: 'margin-top:8px', onclick: () => { delete m.loop; s.close(); commit(); if (openId) drawEditor(); undoToast('Boucle retirée'); } }, 'Ne plus boucler'));
+  };
+  draw();
+}
+/** Boucle tout un groupe : sa dernière phrase reprend à la première. */
+function loopGroup(g) {
+  const a = node(wallStarts(g)[0]), ids = new Set(W.members(P, g).map(m => m.id)); let c = a; for (let i = 0; i < 400 && node(c.to) && ids.has(c.to) && c.to !== a.id; i++) c = node(c.to);
+  if (!c.loop) { c.loop = {}; if (c !== a) c.loop.back = a.id; commit(); } loopSheet(c);
 }
 /** Nouveau bruit joué pendant le nœud ('@par'), ou en même temps que sa suite. `before` : inséré devant un bruit existant. */
 function addNoise(n, key, pos, before) {
@@ -569,6 +605,7 @@ function addNoise(n, key, pos, before) {
   P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); drawEditor(true, l.id); return m;
 }
 function noiseMenu(n, key, id) {
+  if (key === '@loop') return loopSheet(node(id));
   const g = !openId && view === 'plan' && node(id) && rep(node(id)), box = g && !g.lines ? g : null, [o, k] = noiseList(n, key), ids = box ? (o[k] || []).filter(x => node(x) && rep(node(x)) === box) : [id];      // vers un groupe, le fil vaut pour tous ses bruits
   const wait = key === '@after', gr = group(node(id).g), nm = short(n), ph = '«\u00a0' + (snippet(node(id)) || title(node(id))) + '\u00a0»';
   menu(wait ? ph + ' déclenche ' + nm : nm + ' déclenche ' + ph, [
@@ -617,6 +654,7 @@ function groupMenu(g, inside) {
   const out = W.upOf(g), n = W.members(P, g).length, first = W.entryOf(P, g);
   menu(g.name, [
     !inside && { label: 'Entrer dans le groupe', sub: 'Ou touche la carte deux fois', icon: 'box', fn: () => enter(g.id) },
+    wallStarts(g).length === 1 && { label: 'Boucler le groupe', sub: 'Toute la séquence se répète jusqu\'à un événement', icon: 'loop', fn: () => loopGroup(g) },
     W.members(P, g).some(m => m.wall) && { label: 'Voir le timing', sub: 'Les phrases, et les nœuds du récit en face', icon: 'wave', fn: () => cueSheet(null, g) },
     first && { label: 'Lire à partir d\'ici', icon: 'play', fn: () => startPlay(first.id) },
     { label: 'Renommer', icon: 'pen', fn: () => ask('Nom du groupe', g.name, v => { g.name = v; commit(); if (gid) buildPlan(); else drawPlan(); }) },
@@ -730,6 +768,7 @@ function drawEditor(top, focus) {
     n.wall && h('div.murtag', null, icon('wave'), h('span', null, 'Derrière le mur : en gris à la lecture')),
     linesEl(n, n.lines, true),
     h('div.wvbox', null, h('span', null, 'Derrière le mur, en même temps'), h('div.chips', null, noiseChips(n, '@par'), h('button.chip.sm.add', { onclick: () => addNoise(n, '@par') }, icon('plus'), 'Bruit'), P.nodes.some(m => m.wall && m !== n) && h('button.chip.sm.add', { onclick: () => pickNode('Quel bruit ?', m => linkNoise(n, '@par', m.id), n.id) }, icon('link'), 'Existant')),
+      n.wall && n.exit === 'next' && [h('span', { style: 'padding-top:10px' }, 'Boucle'), h('div.chips', null, h('button.chip.sm' + (n.loop ? '.wv' : '.add'), { onclick: () => loopSheet(n) }, icon('loop'), n.loop ? loopText(n) : 'Répéter ce bruit'))],
       n.after && [h('span', { style: 'padding-top:10px' }, 'Commence après'), h('div.chips', null, noiseChips(n, '@after'))],
       P.nodes.some(m => (m.after || []).includes(n.id)) && [h('span', { style: 'padding-top:10px' }, 'Déclenche'), h('div.chips', null, P.nodes.filter(m => (m.after || []).includes(n.id)).map(m => h('button.chip.sm.wv', { onclick: () => noiseMenu(m, '@after', n.id) }, icon('go'), h('span', { style: 'max-width:230px' }, nameOf(m.id)))))]),
     h('h2', null, 'Et ensuite'),
@@ -763,6 +802,7 @@ function nodeMenu(n, plan) {
     plan && W.peers(P, n.file, gid).length > 1 && { label: 'Grouper à partir d\'ici', sub: 'Tu peux aussi couper ou copier la série', icon: 'box', fn: () => startSel(n.id) },
     plan && W.peers(P, n.file, gid).some(o => !o.lines) && { label: 'Mettre dans un groupe', sub: 'Ou fais-le glisser dessus', icon: 'go', fn: () => menu('Quel groupe ?', W.peers(P, n.file, gid).filter(o => !o.lines).map(g => ({ label: g.name, icon: 'box', fn: () => { W.moveInto(P, n, g.id); commit(); undoToast('Rangé dans « ' + g.name + ' »'); } }))) },
     plan && gid && { label: 'Sortir du groupe', icon: 'back', fn: () => { W.moveOut(P, n); commit(); drawPlan(); undoToast('Nœud sorti du groupe'); } },
+    n.wall && n.exit === 'next' && { label: n.loop ? 'Régler la boucle' : 'Boucler ce bruit', sub: n.loop ? loopText(n).replace(/^./, c => c.toUpperCase()) : 'Il se répète jusqu\'à un événement', icon: 'loop', fn: () => loopSheet(n) },
     { label: 'Voir le code .wall', icon: 'text', fn: () => code(n.label, W.writeNode(P, n)) },
     ...(plan ? clipMenu([n.id]) : []),
     { label: 'Dupliquer', sub: 'Juste à côté, avec ses liens', icon: 'plus', fn: () => { const m = JSON.parse(JSON.stringify(n)); m.id = W.uid(); m.x += 30; m.y += W.nodeHeight(n) + 30; m.trig = null; m.auto = true; m.pre = ''; m.title = n.title ? n.title + ' (copie)' : ''; const fresh = ls => ls.forEach(l => { l.id = W.uid(); }); fresh(m.lines); m.branches.forEach(b => { b.id = W.uid(); fresh(b.lines); }); m.label = W.autoLabel(P, m); P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); } },
@@ -1083,7 +1123,8 @@ function actForm(a, done) {
 let play = null;
 const readKey = () => 'fil-lecture:' + idx.cur;
 let details = false;
-function startPlay(id, inputs) { play = { id, inputs: inputs || [] }; view = 'play'; paint(true); }
+const mode = window.Lecteur.mode, setMode = window.Lecteur.setMode;
+function startPlay(id, inputs) { play = { id, inputs: inputs || [], fresh: !(inputs && inputs.length) }; view = 'play'; paint(true); }
 /** Rejoue tous les choix depuis le départ : le récit suit donc toujours la dernière version du texte. */
 function replay(stay) {
   if (!node(play.id)) { play = null; return drawPlay(); }
@@ -1096,6 +1137,7 @@ function readHome() {
   const go = sv && node(sv.id) && sv.inputs.length > 0;
   return h('div.page', null, h('h1', null, 'Lire'), h('p.dim', null, P.name),
     P.nodes.length ? h('div.stack', null,
+      h('div.seg', { style: 'margin:4px 0 6px' }, [[false, 'Tout le texte'], [true, 'Au fil de la lecture']].map(([k, t]) => h('button' + (mode.prog === k ? '.on' : ''), { 'aria-pressed': String(mode.prog === k), onclick: () => { setMode({ prog: k }); drawPlay(); } }, t))),
       go && h('button.btn', { onclick: () => startPlay(sv.id, sv.inputs) }, icon('play'), 'Reprendre la lecture'),
       first.map(n => h('button.btn' + (go ? '.alt' : ''), { onclick: () => startPlay(n.id) }, !go && icon('play'), first.length > 1 ? 'Lire : ' + title(n) : 'Lire depuis le début')),
       h('button.btn.alt', { onclick: () => pickNode('Commencer à', n => startPlay(n.id)) }, 'Commencer à un nœud précis')) : h('p', null, 'Cette histoire est encore vide. Crée un premier nœud dans le plan.'),
@@ -1108,7 +1150,7 @@ function drawPlay(stay) {
   try { localStorage.setItem(readKey(), JSON.stringify({ id: play.id, inputs: play.inputs })); } catch (e) {}
   const old = $('.read'), y = old ? old.scrollTop : 0;
   const { ps, pick, live } = scene(play, details);
-  const back = () => { play.inputs.pop(); replay(); }, again = () => { play.inputs = []; replay(); };
+  const back = () => { play.inputs.pop(); play.rev = null; replay(); }, again = () => { play.inputs = []; play.fresh = true; replay(); };
   const w = play.wait, todo = play.S.todo;
   const end = w ? h('div.choices', null, w.bub && h('div.dim.sm', { style: 'padding-bottom:8px' }, 'Pensées'),
       w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : '') + (o.tint ? '.t-' + o.tint : ''), { onclick: () => { pickOpt(play, i); drawPlay(); } }, h('span', null, inked(o.text)))))
@@ -1123,11 +1165,13 @@ function drawPlay(stay) {
     btn('undo', 'Revenir au choix précédent', back, !play.inputs.length),
     btn('pen', 'Modifier ce passage', () => openEditor(play.S.at)),
     btn('more', 'Options de lecture', () => menu('Lecture', [
+      { label: mode.prog ? 'Afficher tout le texte d\'un coup' : 'Écrire le texte au fil de la lecture', sub: mode.prog ? 'Jusqu\'au choix suivant' : 'Phrase par phrase, comme dans le jeu', icon: 'text', fn: () => { setMode({ prog: !mode.prog }); if (mode.prog) play.fresh = true; drawPlay(!mode.prog); } },
       { label: details ? 'Masquer les détails techniques' : 'Afficher les détails techniques', sub: 'Jalons, émotions, commandes', icon: 'list', fn: () => { details = !details; drawPlay(true); } },
       { label: 'Voir ce nœud sur le plan', icon: 'plan', fn: () => { const n = node(play.S.at); view = 'plan'; fileId = n.file; paint(true); goTo(n); } },
       { label: 'Partager en lecture', icon: 'out', fn: shareRead },
       { label: 'Relire depuis le début', icon: 'loop', fn: again }]))), pg);
   pg.scrollTop = stay ? y : pick ? pick.offsetTop - 60 : 0;
+  const from = revealFrom(play, ps, pick); if (from >= 0) reveal(play, pg, ps, [live, end], from);
 }
 
 /* ---------- Partager en lecture ---------- */

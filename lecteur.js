@@ -22,6 +22,51 @@ const dot = c => h('i.dot', { style: 'background:' + c });
 const plain = s => String(s).replace(/\[\/?[a-z][^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
 const colorOf = c => W.PALETTE[c] || (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '#8c98a4');
 const pretty = x => x.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+/* Affichage : `prog`, le texte s'écrit au fil de la lecture ; `auto`, les phrases s'enchaînent seules. */
+const mode = { prog: false, auto: false, own: false };
+try { Object.assign(mode, JSON.parse(localStorage.getItem('fil-affichage')) || {}); } catch (e) {}
+function setMode(v) { Object.assign(mode, v, { own: true }); try { localStorage.setItem('fil-affichage', JSON.stringify(mode)); } catch (e) {} }
+/* Mêmes réglages que dans le jeu : 45 caractères par seconde ; en Auto, 1,2 s puis 0,03 s par caractère. */
+const CPS = 45, WAIT = 1200, WAITC = 30;
+/** Écrit un élément lettre à lettre sans que la mise en page bouge. Renvoie de quoi le terminer d'un coup. */
+function typeOut(el, done) {
+  const parts = [], walk = n => { [...n.childNodes].forEach(c => { if (c.nodeType === 3) { if (c.data) parts.push(c); } else if (!c.classList.contains('sp') && c.tagName !== 'SMALL') walk(c); }); }; walk(el);
+  const bits = parts.map(t => { const s = document.createElement('span'), full = t.data; s.style.visibility = 'hidden'; s.textContent = full; t.data = ''; t.after(s); return { t, s, full }; }), total = bits.reduce((a, b) => a + b.full.length, 0);
+  let raf = 0, t0 = performance.now(), over = false;
+  const end = () => { if (over) return; over = true; cancelAnimationFrame(raf); bits.forEach(b => { b.t.data = b.full; b.s.remove(); }); done(); };
+  const tick = now => { let k = Math.floor((now - t0) / 1000 * CPS); if (k >= total || !el.isConnected) return end(); bits.forEach(b => { const m = Math.max(0, Math.min(b.full.length, k)); if (b.t.data.length !== m) { b.t.data = b.full.slice(0, m); b.s.textContent = b.full.slice(m); } k -= b.full.length; }); raf = requestAnimationFrame(tick); };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) end(); else raf = requestAnimationFrame(tick); return end;
+}
+/** Dévoile les paragraphes `ps` à partir de `from`, phrase par phrase, puis `tail` (bruits en direct, choix). Un appui
+    termine la phrase, le suivant passe à la suite ; les bruits du mur suivent tout seuls. */
+function reveal(play, pg, ps, tail, from) {
+  const S = play.S, ok = () => pg.isConnected && play.S === S, soft = e => e.classList.contains('par') || e.classList.contains('fx') || e.classList.contains('did');
+  let cur = from - 1, typing = null, T = 0, over = false; const len = e => e.textContent.length, next = i => { for (i++; i < ps.length; i++) if (ps[i]) return i; return -1; };
+  ps.slice(from).forEach(e => { if (e) e.hidden = true; }); tail.forEach(e => { if (e) e.hidden = true; }); pg.classList.add('prog');
+  const more = h('div.more', { 'aria-hidden': 'true' }), bAuto = h('button', { 'aria-pressed': String(mode.auto), onclick: () => { setMode({ auto: !mode.auto }); bAuto.setAttribute('aria-pressed', String(mode.auto)); if (!typing) settle(); } }, 'Auto');
+  const bar = h('div.vn', null, bAuto, h('button', { onclick: () => { while (!over) flush(); } }, 'Tout afficher')); pg.after(bar);
+  const see = (e, at) => { const y = e.offsetTop + e.offsetHeight - pg.clientHeight * at; if (y > pg.scrollTop) pg.scrollTo({ top: y, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
+  const finish = () => { if (over) return; over = true; clearTimeout(T); play.rev = null; more.remove(); bar.remove(); pg.classList.remove('prog'); pg.removeEventListener('click', tap); tail.forEach(e => { if (e) e.hidden = false; }); const e = tail[tail.length - 1]; if (e) see(e, .97); };
+  /* Ce qui suit une phrase finie : un bruit arrive seul, le récit attend un appui (ou l'Auto). */
+  const settle = () => {
+    clearTimeout(T); if (over) return; const n = next(cur), e = ps[cur]; if (n < 0) { T = setTimeout(() => ok() && finish(), cur < from ? 0 : e.classList.contains('par') ? 700 : 350); return; }
+    const own = soft(ps[n]), wait = own ? (e && e.classList.contains('par') ? 500 + 20 * len(e) : 450) : WAIT + WAITC * (e ? len(e) : 0);
+    more.classList.toggle('on', !own); if (cur < from && play.rev == null) return show(n); if (own || mode.auto) T = setTimeout(() => { if (!ok()) return; document.hidden ? settle() : show(n); }, wait);
+  };
+  const show = i => { clearTimeout(T); more.classList.remove('on'); cur = i; const e = ps[i]; e.hidden = false; e.after(more); see(e, .66); play.rev = i + 1; if (e.classList.contains('fx')) return settle(); let sync = true; const end = typeOut(e, () => { typing = null; if (!sync) settle(); }); sync = false; if (e.querySelector('[style*="hidden"]')) typing = end; else settle(); };
+  /* Montre d'un coup l'élément en cours ou le suivant, sans l'écrire. */
+  const flush = () => { clearTimeout(T); if (typing) { const f = typing; typing = null; f(); clearTimeout(T); } const n = next(cur); if (n < 0) return finish(); cur = n; ps[n].hidden = false; ps[n].after(more); play.rev = n + 1; };
+  const tap = ev => {
+    if (ev && ev.target.closest('button,.log.live')) return; if (!ok() || over) return;
+    if (typing && !soft(ps[cur])) return typing();
+    if (typing) { const f = typing; typing = null; f(); } clearTimeout(T);
+    let n = next(cur); while (n >= 0 && soft(ps[n])) { flush(); n = next(cur); }
+    n < 0 ? settle() : show(n);
+  };
+  pg.addEventListener('click', tap); settle();
+}
+/** À partir de quel paragraphe écrire, ou -1 pour tout montrer. `play.fresh` : passage nouveau ; `play.rev` : lecture en cours. */
+function revealFrom(play, ps, pick) { const f = play.fresh; play.fresh = false; if (!mode.prog) { play.rev = null; return -1; } if (f) { play.rev = null; return pick ? ps.indexOf(pick) + 1 : 0; } return typeof play.rev === 'number' && play.rev <= ps.length ? play.rev : -1; }
 root.Lecteur = getP => {
 const P = new Proxy({}, { get: (_, k) => getP()[k] });
 const node = id => P.nodes.find(n => n.id === id);
@@ -101,9 +146,11 @@ function* run(id, S) {
     const seen = new Set(); let c = id;
     while (true) {
       const n = node(c); if (!n || !n.wall || seen.has(c)) return;
-      yield { k: 'gate', id: c };
+      const out = yield { k: 'gate', id: c };      // boucle interrompue : on passe à ce qui la suit
+      if (out) { const L = node(out); launch(L.also, null); c = L.to; continue; }
       seen.add(c); S.heard.add(c); S.f['vu.' + n.label] = true; launch(n.par, null);
       yield* lines(n.lines.filter(l => l.t !== 'call'));
+      if (n.exit === 'next' && n.loop && (yield { k: 'loop', id: n.id })) { const b = W.loopBody(getP(), n)[0]; c = S.ix.ids.has(b) ? b : n.id; seen.clear(); continue; }
       let q = n;
       if (n.exit === 'cond') { q = n.branches.find(x => x.sinon || val(x.cond, false)); if (!q) return; yield* lines(q.lines.filter(l => l.t !== 'call')); }
       else if (n.exit !== 'next') return;
@@ -161,7 +208,8 @@ function cueIndex(start) {
   P.nodes.forEach(n => {
     if (!sc.main.has(n.id)) return; (n.after || []).forEach(x => put(x, { n: n.id, wait: true })); (n.par || []).forEach(x => put(x, { n: n.id })); W.ports(n).forEach(q => (W.holder(n, q.key).also || []).forEach(x => put(x, { n: n.id, also: true })));
   });
-  return { at, pred: sc.pred, head: sc.head };
+  const body = new Set(P.nodes.filter(n => n.wall && n.loop && !sc.main.has(n.id)).flatMap(n => W.loopBody(getP(), n)));
+  return { at, pred: sc.pred, head: sc.head, body, ids: sc.ids };
 }
 /** Nœuds du récit encore devant nous, y compris après les retours d'appel. */
 function ahead(S) {
@@ -171,14 +219,22 @@ function ahead(S) {
 }
 /** Un bruit lié à un nœud qui n'est pas encore arrivé patiente, tant que ce nœud peut encore arriver. */
 function held(S, x, first) {
-  if (S.end) return false; const c = (S.ix.at.get(x) || []).filter(c => c.wait || !first); if (!c.length || c.some(c => (c.also ? S.left : S.done).has(c.n))) return false;
+  if (S.end) return false; const c = (S.ix.at.get(x) || []).filter(c => c.wait ? !S.ix.body.has(x) : !first); if (!c.length || c.some(c => (c.also ? S.left : S.done).has(c.n))) return false;
   const R = ahead(S); return c.some(c => R.has(c.n));
+}
+/** La piste mène-t-elle au bruit x ? */
+function leads(t, x) { const seen = new Set(), Q = t.gate ? [t.gate] : [t.cur]; while (Q.length) { const c = Q.pop(), n = node(c); if (c === x) return true; if (!n || !n.wall || seen.has(c)) continue; seen.add(c); W.ports(n).forEach(q => { if (q.to) Q.push(q.to); }); } return false; }
+/** La boucle portée par le bruit `id` continue-t-elle ? */
+function loops(S, t, id) {
+  const n = node(id), u = n.loop.until || []; if (S.end) return false;
+  if (!u.length) return S.ix.at.has(n.to) ? held(S, n.to, false) : true;
+  if (u.some(x => S.done.has(x) || S.heard.has(x))) return false; const R = ahead(S);
+  return u.some(x => R.has(x) || S.threads.some(o => o !== t && leads(o, x)) || (S.ix.at.get(x) || []).some(c => R.has(c.n)));
 }
 /** Amène une piste jusqu'au bruit x, sans le jouer (le nœud le déclenche) ou en le jouant (le nœud l'attendait). */
 function sync(play, { x, incl }) {
   const S = play.S; if (S.heard.has(x)) return !!incl || S.ix.pred.has(x);
-  const leads = t => { const seen = new Set(), Q = t.gate ? [t.gate] : [t.cur]; while (Q.length) { const c = Q.pop(), n = node(c); if (c === x) return true; if (!n || !n.wall || seen.has(c)) continue; seen.add(c); W.ports(n).forEach(q => { if (q.to) Q.push(q.to); }); } return false; };
-  let t = S.threads.find(leads); if (!t) { const o = S.ix.head(x), hd = o && !S.heard.has(o.id) ? o.id : null; if (!hd && !incl) return false; t = S.start(hd || x); }
+  let t = S.threads.find(t => leads(t, x)); if (!t) { const o = S.ix.head(x), hd = o && !S.heard.has(o.id) ? o.id : null; if (!hd && !incl) return false; t = S.start(hd || x); }
   for (let i = 0; i < 400 && S.threads.includes(t) && t.gate !== x; i++) beat(play, t, x);
   if (t.gate !== x || !S.threads.includes(t)) return !!incl;
   if (incl) { t.gate = null; t.first = false; t.cur = x; while (beat(play, t, '*')); } return true;
@@ -187,16 +243,19 @@ function sync(play, { x, incl }) {
 function beat(play, t, stop) {
   const S = play.S;
   for (let i = 0; i < 200; i++) {
+    if (t.ask) { if (stop === '*') return false; t.send = t.again = !stop && loops(S, t, t.ask); if (t.again) t.loop = t.ask; t.ask = null; }
+    if (t.gate && t.again && stop !== '*' && (stop ? !W.loopBody(getP(), node(t.loop)).includes(stop) : !loops(S, t, t.loop))) { t.send = t.loop; t.again = false; t.gate = null; }
     if (t.gate) { if (stop ? stop === '*' || t.gate === stop : held(S, t.gate, t.first)) return false; t.cur = t.gate; t.gate = null; t.first = false; }
-    const x = t.it.next(); if (x.done) { S.threads = S.threads.filter(o => o !== t); return false; }
+    const x = t.it.next(t.send); t.send = undefined; if (x.done) { S.threads = S.threads.filter(o => o !== t); return false; }
+    if (x.value.k === 'loop') { t.ask = x.value.id; continue; }
     if (x.value.k === 'gate') { t.gate = x.value.id; continue; }
-    play.log.push({ ...x.value, w: true, par: true }); if (seen(x.value.k)) return true;
+    play.log.push({ ...x.value, w: true, par: true, rep: t.again || undefined }); if (seen(x.value.k)) return true;
   }
   return false;
 }
 /** Pendant un choix : la phrase suivante, chaque bruit à son tour ; faux quand il n'y a plus rien à entendre. */
 function step(play) {
-  const S = play.S, tried = new Set(); let t;
+  const S = play.S, tried = new Set(); let t; if (play.live >= 150) return false;      // une boucle s'arrête d'elle-même si le lecteur s'absente
   while ((t = S.threads.find(o => !tried.has(o)))) { tried.add(t); if (beat(play, t)) { if (S.threads.includes(t)) S.threads = [...S.threads.filter(o => o !== t), t]; play.live++; return true; } }
   return false;
 }
@@ -214,13 +273,13 @@ function flow(play, input) {
   if (!r.done && play.log.length === mark) step(play);      // devant un choix, ils continuent en direct (voir scene)
 }
 /** Choix du lecteur. Les bruits pas encore entendus continuent dans la suite du récit. */
-function pickOpt(play, i) { play.inputs.push(play.live ? [i, play.live] : i); choose(play, i); }
+function pickOpt(play, i) { play.inputs.push(play.live ? [i, play.live] : i); choose(play, i); play.fresh = true; }
 /** Récit avant le choix, puis bande des bruits en direct : hauteur fixe, pour que les options ne bougent pas sous le doigt. */
 function scene(play, details) {
   const s = story(play.wait ? play.log.slice(0, play.mark) : play.log, details); s.live = null;
   if (!play.wait || play.log.length === play.mark) return s;
   const S = play.S, box = h('div'), el = s.live = h('div.log.live', { role: 'log', 'aria-label': 'Derrière le mur', onclick: () => next() }, box); let T = 0;
-  const draw = () => { box.replaceChildren(...story(play.log.slice(play.mark), details).ps.filter(Boolean)); el.scrollTop = el.scrollHeight; };
+  const draw = () => { box.replaceChildren(...story(play.log.slice(play.mark).slice(-14), details, true).ps.filter(Boolean)); el.scrollTop = el.scrollHeight; };
   const on = () => { const r = el.getBoundingClientRect(); return !document.hidden && r.height && r.top < innerHeight - 40 && r.bottom > 0; };
   const arm = () => { clearTimeout(T); T = setTimeout(() => { if (!el.isConnected || play.S !== S) return; on() ? next() : arm(); }, Math.min(4200, 1100 + 38 * (play.log[play.log.length - 1].text || '').length)); };
   const next = () => { clearTimeout(T); if (el.isConnected && play.S === S && play.wait && step(play)) { draw(); arm(); } };
@@ -228,13 +287,15 @@ function scene(play, details) {
 }
 function choose(play, i) { play.log.push({ k: 'pick', text: play.wait.opts[i].text, tint: play.wait.opts[i].tint }); flow(play, i); }
 /** Le récit en éléments affichables ; `pick` est le dernier choix fait. */
-function story(log, details) {
+function story(log, details, live) {
   const name = id => (chr(id) || { name: id }).name, col = id => dot(colorOf((chr(id) || {}).color));
   let who = null, pick = null;
   let wall = false, par = false;
+  let told = new Set();      // une répétition n'est écrite qu'une fois entre deux phrases du récit
   const ps = log.map(e => {
+    if (!e.par) told = new Set(); else if (e.rep && !live && told.has(e.text)) return null; else told.add(e.text);
     if (!e.w !== !wall || !e.par !== !par) { who = null; wall = !!e.w; par = !!e.par; }
-    const same = who; who = null; const el = line(e, same); if (el && e.k !== 'pick' && (e.w || e.k === 'son')) el.classList.add('mur'); if (el && e.par) el.classList.add('par'); return el;
+    const same = who; who = null; const el = line(e, same); if (el && e.k !== 'pick' && (e.w || e.k === 'son')) el.classList.add('mur'); if (el && e.par) el.classList.add('par'); if (el && e.rep) el.classList.add('rep'); return el;
   });
   function line(e, same) {
     if (e.k === 'say') { who = e.who || null; return h('p.story', null, e.who && same !== e.who && h('span.sp', null, col(e.who), nameEl(e.who), details && e.expr && h('span.dim', { style: 'font-weight:500' }, e.expr.replace(/_/g, ' '))), rich(e.text, e.tags)); }
@@ -247,7 +308,7 @@ function story(log, details) {
   }
   return { ps, pick };
 }
-return { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, pickOpt, scene, story };
+return { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, pickOpt, scene, story, reveal, revealFrom };
 };
 
 /* ---------- Partage en lecture ---------- */
@@ -275,12 +336,12 @@ function readable(P, start) {
     if (n.exit === 'bulles') m.dur = n.dur;
     const list = a => { const x = (a || []).map(ref).filter(Boolean); return x.length ? x : undefined; };
     if (sc.main.has(n.id)) [...W.noisesOf(n), ...(n.after || [])].forEach(x => { const o = by.has(x) && sc.head(x); if (o) ref(o.id); });
-    m.par = list(n.par); m.after = list(n.after); if (n.exit === 'next' || n.exit === 'bulles') m.also = list(n.also);
+    m.par = list(n.par); m.after = list(n.after); if (n.wall && n.loop) m.loop = { back: n.loop.back && sc.ids.has(n.loop.back) ? ref(n.loop.back) : undefined, until: n.loop.until && n.loop.until.map(x => sc.ids.has(x) ? ref(x) : '-') }; if (n.exit === 'next' || n.exit === 'bulles') m.also = list(n.also);
     if (n.exit !== 'next') n.branches.forEach(link);
     if (n.exit !== 'next') m.branches = n.branches.map(b => ({ text: b.text || undefined, cond: b.cond || undefined, sinon: b.sinon || undefined, color: n.exit === 'bulles' ? b.color : undefined, tint: (n.exit === 'choix' && b.tint) || undefined, lines: lines(b.lines), to: ref(b.to), also: list(b.also) }));
     out.push(m);
   }
-  return { fil: 1, name: P.name, start: 'n0', chars: P.chars.filter(c => chars.has(c.id)).map(c => ({ id: c.id, name: c.name, color: c.color })), acts: [...acts.values()], places: places.size ? [...places].map(x => [x, W.placeWord(P, x), (P.placeColors || {})[x]]) : undefined, nodes: out };
+  return { fil: 1, prog: mode.prog || undefined, name: P.name, start: 'n0', chars: P.chars.filter(c => chars.has(c.id)).map(c => ({ id: c.id, name: c.name, color: c.color })), acts: [...acts.values()], places: places.size ? [...places].map(x => [x, W.placeWord(P, x), (P.placeColors || {})[x]]) : undefined, nodes: out };
 }
 /** Remet les champs omis, et refuse ce qui n'est pas une histoire. */
 function revive(d) {
@@ -294,5 +355,5 @@ const un64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')),
 const pipe = async (u, t) => new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(t)).arrayBuffer());
 async function pack(d) { const u = new TextEncoder().encode(JSON.stringify(d)); return root.CompressionStream ? 'z' + b64(await pipe(u, new CompressionStream('deflate'))) : 'j' + b64(u); }
 async function unpack(s) { let u = un64(s.slice(1)); if (s[0] === 'z') { if (!root.DecompressionStream) throw new Error('navigateur trop ancien'); u = await pipe(u, new DecompressionStream('deflate')); } return JSON.parse(new TextDecoder().decode(u)); }
-Object.assign(root.Lecteur, { readable, revive, pack, unpack });
+Object.assign(root.Lecteur, { readable, revive, pack, unpack, mode, setMode });
 })(window);
