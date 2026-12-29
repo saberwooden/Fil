@@ -2,7 +2,7 @@
 {
 'use strict';
 const W = window.Wall, G = W.G, NS = 'http://www.w3.org/2000/svg';
-const { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, pickOpt, scene, reveal, revealFrom } = window.Lecteur(() => P);
+const { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, pickOpt, scene, reveal, revealFrom, contact } = window.Lecteur(() => P);
 const $ = (s, r = document) => r.querySelector(s);
 const inClaude = !!window.claude || /claudeusercontent|claude\.ai/.test(location.hostname);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -17,7 +17,7 @@ const ICON = {
   pin: 'M12 21c-4-5-6-8-6-11a6 6 0 0 1 12 0c0 3-2 6-6 11zM12 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z',
   find: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4.5 4.5', go: 'M5 12h14M13 6l6 6-6 6', trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', up: 'M12 19V5M6 11l6-6 6 6', dn: 'M12 5v14M6 13l6 6 6-6',
   link: 'M9 15 15 9M10.5 6.5l2-2a4.5 4.5 0 0 1 6.5 6.5l-2 2M13.5 17.5l-2 2A4.5 4.5 0 0 1 5 13l2-2', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', x: 'M6 6l12 12M18 6 6 18', stop: 'M6 6h12v12H6z', cut: 'M6 6l12 12M8 8a2.5 2.5 0 1 1-3.5-3.5A2.5 2.5 0 0 1 8 8zM8 16a2.5 2.5 0 1 0-3.5 3.5A2.5 2.5 0 0 0 8 16zM18 6 8 16', loop: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5',
-  fork: 'M4 12h6M10 12c4 0 3-6 9-6M10 12c4 0 3 6 9 6', cond: 'M12 4l8 8-8 8-8-8zM12 9v3.5M12 15.5h.01', bub: 'M4 11a7 6 0 0 1 14 0 7 6 0 0 1-10 5l-3 1 .7-2.6A6 6 0 0 1 4 11M19 18.5h.01M21 21h.01', text: 'M5 6h14M5 11h14M5 16h8', loop: 'M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5M4 20v-4.5h4.5', stop: 'M7 7h10v10H7z', paste: 'M8 5H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2M9 3.5h6v3H9zM12 10.5v6M9.5 14l2.5 2.5 2.5-2.5', box: 'M4 8.5h16V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM6 5.5h12M8 2.5h8',
+  fork: 'M4 12h6M10 12c4 0 3-6 9-6M10 12c4 0 3 6 9 6', cond: 'M12 4l8 8-8 8-8-8zM12 9v3.5M12 15.5h.01', bub: 'M4 11a7 6 0 0 1 14 0 7 6 0 0 1-10 5l-3 1 .7-2.6A6 6 0 0 1 4 11M19 18.5h.01M21 21h.01', text: 'M5 6h14M5 11h14M5 16h8', loop: 'M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5M4 20v-4.5h4.5', stop: 'M7 7h10v10H7z', phone: 'M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zM10.5 18h3', paste: 'M8 5H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2M9 3.5h6v3H9zM12 10.5v6M9.5 14l2.5 2.5 2.5-2.5', box: 'M4 8.5h16V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM6 5.5h12M8 2.5h8',
 };
 function icon(n) { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(NS, 'path'); p.setAttribute('d', ICON[n]); if (n === 'more' || n === 'list') p.setAttribute('stroke-width', '2.6'); s.append(p); return s; }
 const hush = () => $('#toast').classList.remove('on', 'tap');
@@ -162,9 +162,9 @@ function pickNode(ttl, ok, except) {
   const cx = document.createElement('canvas').getContext('2d'), fam = '"Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif', memo = new Map();
   const wid = (t, b) => { cx.font = (b ? '700 ' : '') + '14px ' + fam; return cx.measureText(t).width; };
   G.measure = l => {
-    const who = l.who ? (chr(l.who) || { name: l.who }).name : '', k = who + '|' + l.text; if (memo.has(k)) return memo.get(k);
+    const tel = l.t === 'tel', who = l.who && !tel ? (chr(l.who) || { name: l.who }).name : '', k = l.t + who + '|' + l.text; if (memo.has(k)) return memo.get(k);
     let x = who ? 20 + wid(who + ' : ', true) : 0, n = 1;
-    lineText(l).split(' ').forEach(w => { const a = wid(w, true); if (x && x + a > 212) { n++; x = 0; } x += a + 4; while (x > 216) { n++; x -= 212; } });
+    (tel ? plain(l.text) || '…' : lineText(l)).split(' ').forEach(w => { const a = wid(w, true); if (x && x + a > (tel ? 176 : 212)) { n++; x = 0; } x += a + 4; while (x > 216) { n++; x -= 212; } });
     if (memo.size > 5000) memo.clear(); memo.set(k, n); return n;
   };
 }
@@ -277,9 +277,9 @@ function drawPlan() {
 let planThr = new Set();
 function cardEl(n, bad) {
   const ls = W.shownLines(n), start = n.trig && (n.trig.debut || n.trig.lieu || n.trig.si);
-  return h('div.card' + (start ? '.start' : '') + (n.wall ? '.mur' : ''), { 'data-id': n.id, style: `left:${n.x}px;top:${n.y}px` },
-    h('div.hd', null, start && (() => { const i = icon('play'); i.classList.add('play'); return i; })(), (() => { const m = n.title && /^[^.]+\.(\d+)$/.exec(n.label); return m ? h('small', null, m[1]) : null; })(), h('span', null, title(n)), bad && h('i.bad'), n.wall && icon('wave'), n.exit !== 'next' && icon({ choix: 'fork', cond: 'cond', bulles: 'bub' }[n.exit])),
-    ls.length ? h('div.pv', null, ls.slice(0, G.MAXL).map(l => { const k = W.lineRows(n, l); return h('div' + (k > 1 ? '.long' : ''), { style: k > 1 ? `height:${k * G.LINE}px;-webkit-line-clamp:${k}` : null }, l.who && l.t !== 'tel' ? [dot(colorOf((chr(l.who) || {}).color)), nameEl(l.who), ' : '] : null, l.t === 'say' ? inked(lineText(l), l.tags) : h('i', null, lineText(l))); }), ls.length > G.MAXL && h('div', null, h('i', null, '+ ' + (ls.length - G.MAXL) + (ls.length - G.MAXL > 1 ? ' lignes' : ' ligne')))) : null,
+  return h('div.card' + (start ? '.start' : '') + (n.wall ? '.mur' : '') + (n.phone != null ? '.tele' : ''), { 'data-id': n.id, style: `left:${n.x}px;top:${n.y}px` },
+    h('div.hd', null, start && (() => { const i = icon('play'); i.classList.add('play'); return i; })(), (() => { const m = n.title && /^[^.]+\.(\d+)$/.exec(n.label); return m ? h('small', null, m[1]) : null; })(), h('span', null, title(n)), bad && h('i.bad'), n.phone && h('em.pc', null, contact(n.phone)), n.phone != null && icon('phone'), n.wall && icon('wave'), n.exit !== 'next' && icon({ choix: 'fork', cond: 'cond', bulles: 'bub' }[n.exit])),
+    ls.length ? h('div.pv', null, ls.slice(0, G.MAXL).map(l => { const k = W.lineRows(n, l); if (n.phone != null && l.t === 'tel') return h('div.pm' + (l.dir === 'out' ? '.out' : '') + (k > 1 ? '.long' : ''), { style: k > 1 ? `height:${k * G.LINE}px;-webkit-line-clamp:${k}` : null }, plain(l.text) || '…'); return h('div' + (k > 1 ? '.long' : ''), { style: k > 1 ? `height:${k * G.LINE}px;-webkit-line-clamp:${k}` : null }, l.who && l.t !== 'tel' ? [dot(colorOf((chr(l.who) || {}).color)), nameEl(l.who), ' : '] : null, l.t === 'say' ? inked(lineText(l), l.tags) : h('i', null, lineText(l))); }), ls.length > G.MAXL && h('div', null, h('i', null, '+ ' + (ls.length - G.MAXL) + (ls.length - G.MAXL > 1 ? ' lignes' : ' ligne')))) : null,
     W.ports(n).map(q => {
       const b = q.b, m = b && b.lines.filter(l => l.t !== 'note').length, to = q.to;
       let stub = null;
@@ -458,7 +458,7 @@ function gestures() {
 document.addEventListener('gesturestart', e => e.preventDefault());
 
 /* ---------- Créer, relier ---------- */
-const KINDS = [['next', 'Passage', 'Répliques, narration, actions, puis la suite', 'text'], ['mur', 'Derrière le mur', 'Ce qu\'on entend chez les voisins, en gris à la lecture', 'wave'], ['choix', 'Choix', 'Le joueur choisit, chaque option a sa branche', 'fork'], ['cond', 'Condition', 'La suite dépend d\'un jalon ou d\'une émotion', 'cond'], ['bulles', 'Bulles de pensée', 'Des pensées passent, certaines mènent ailleurs', 'bub']];
+const KINDS = [['next', 'Passage', 'Répliques, narration, actions, puis la suite', 'text'], ['tel', 'Téléphone', 'Un échange de messages avec un contact', 'phone'], ['mur', 'Derrière le mur', 'Ce qu\'on entend chez les voisins, en gris à la lecture', 'wave'], ['choix', 'Choix', 'Le joueur choisit, chaque option a sa branche', 'fork'], ['cond', 'Condition', 'La suite dépend d\'un jalon ou d\'une émotion', 'cond'], ['bulles', 'Bulles de pensée', 'Des pensées passent, certaines mènent ailleurs', 'bub']];
 const kinds = (ttl, fn, extra = []) => menu(ttl, [...extra.filter(e => e && e.top), ...KINDS.map(k => ({ label: k[1], sub: k[2], icon: k[3], fn: () => fn(k[0]) })), ...extra.filter(e => !e || !e.top)]);
 function setExit(n, kind) {
   if (n.exit === kind) return;
@@ -474,22 +474,34 @@ function setExit(n, kind) {
   n.exit = kind;
 }
 const free = n => W.settle(P, n);
+/* ---------- Téléphone ---------- */
+/** Contact proposé : celui du nœud d'où l'on vient, sinon le dernier utilisé. */
+const lastContact = n => (n && n.phone) || (([...P.nodes].reverse().find(m => m.phone) || {}).phone) || '';
+function pickContact(cur, ok) {
+  const cs = [...P.chars.map(c => ({ id: c.id, name: c.name, color: colorOf(c.color) })), ...P.contacts.filter(x => !chr(x)).map(x => ({ id: x, name: contact(x) }))];
+  pick('Conversation avec', cs, cur, v => { if (!P.contacts.includes(v)) P.contacts.push(v); ok(v); }, { label: 'Nouveau personnage', fn: newChar });
+}
+/** Change le contact d'une conversation, et de tous ses messages. */
+function setContact(n, v) { const old = n.phone; n.phone = v; W.eachLines(n, ls => ls.forEach(l => { if (l.t === 'tel' && (!l.who || l.who === old)) l.who = v; })); commit(); drawEditor(); }
+function firstMsg(n) { const go = () => insert(n.lines, n.lines.length, 'tin'); n.phone ? go() : pickContact('', v => { setContact(n, v); go(); }); }
+/** Transforme un passage en conversation : les répliques du contact sont reçues, celles des autres envoyées. */
+function toPhone(n) { pickContact(lastContact(), v => { n.phone = v; delete n.wall; delete n.loop; W.unpar(P, n.id); n.lines.forEach(l => { if (l.t === 'say' && l.who) { l.t = 'tel'; l.dir = l.who === v ? 'in' : 'out'; l.who = v; } }); commit(); if (openId) drawEditor(); else drawPlan(); undoToast('Conversation avec ' + contact(v)); }); }
 function addNode(pos, kind, first) {
-  const wall = kind === 'mur'; if (wall) kind = 'next';
-  const n = W.newNode(P, fileId, { x: Math.round(pos.x), y: Math.round(pos.y) }); inLvl(n, gid); setExit(n, kind); if (wall) n.wall = true;
+  const wall = kind === 'mur', tel = kind === 'tel'; if (wall || tel) kind = 'next';
+  const n = W.newNode(P, fileId, { x: Math.round(pos.x), y: Math.round(pos.y) }); inLvl(n, gid); setExit(n, kind); if (wall) n.wall = true; if (tel) n.phone = lastContact();
   if (first && !P.nodes.length) n.trig = { debut: true, lieu: '', si: '', once: true, prio: 0 };
-  P.nodes.push(n); free(n); commit(); openEditor(n.id); return n;
+  P.nodes.push(n); free(n); commit(); openEditor(n.id); if (tel) firstMsg(n); return n;
 }
 const addMenu = (w, center) => kinds('Ajouter un nœud', k => addNode({ x: w.x - (center ? G.W / 2 : 20), y: w.y - 20 }, k, true), [clip && { top: 1, label: 'Coller ' + clip.name, icon: 'paste', fn: () => paste({ x: w.x - (center ? G.W / 2 : 20), y: w.y - 20 }) }, W.peers(P, fileId, gid).length > 1 && { label: 'Créer un groupe', sub: 'Range une série de nœuds dans une seule carte', icon: 'box', fn: () => startSel() }]);
 function createFrom(n, key, kind, pos, before) {
-  const wall = kind === 'mur'; if (wall) kind = 'next';
+  const wall = kind === 'mur', tel = kind === 'tel'; if (wall || tel) kind = 'next';
   const old = before ? (key === 'main' ? n.to : n.branches.find(b => b.id === key).to) : null;
   const lvl = lvlOf(n), pt = portPoint(n, key), all = twins(n, key), t = old && node(old) && node(old).file === n.file && W.repOf(P, node(old), lvl);
   if (t) { const need = pt.x + G.W + 220 - t.x; if (need > 0 && t.x > pt.x - G.W) shift(n.file, lvl, t.x - 1, need); }
   const m = inLvl(W.newNode(P, n.file, { x: Math.round(pos ? pos.x : pt.x + 110), y: Math.round(pos ? pos.y : pt.y - G.HEAD / 2) }), lvl);
-  m.to = old; setExit(m, kind); if (wall) m.wall = true;
+  m.to = old; setExit(m, kind); if (wall) m.wall = true; if (tel) m.phone = lastContact(n);
   if (old && kind === 'cond') m.branches[m.branches.length - 1].to = old;
-  P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); all.forEach(q => W.setPort(q.n, q.key, m.id)); free(m); commit(); openEditor(m.id); return m;
+  P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); all.forEach(q => W.setPort(q.n, q.key, m.id)); free(m); commit(); openEditor(m.id); if (tel) firstMsg(m); return m;
 }
 /** Relie une sortie. Deux suites ne peuvent pas coexister, mais un bruit joue en même temps que l'autre. */
 function connect(n, key, id, g) {
@@ -738,7 +750,7 @@ function chapters() {
     }, { ph: 'Le bar', hint: 'Ses nœuds s\'appelleront le_bar.001, le_bar.002… Pour le ranger dans un dossier : « acte_1/le_bar ».' }) },
     { label: 'Nom et fichier de « ' + fname(file(fileId)) + ' »', icon: 'pen', fn: chapterForm },
     P.nodes.some(n => n.file === fileId) && { label: 'Renuméroter les nœuds', sub: 'Dans l\'ordre de lecture : ' + W.filePrefix(file(fileId)) + '.001, .002…', icon: 'list', fn: () => sure('Renuméroter « ' + fname(file(fileId)) + ' » ?', 'Tous les nœuds du chapitre sont numérotés dans l\'ordre de lecture. Les liens et les conditions suivent. Les titres restent.', 'Renuméroter', () => { W.renumber(P, fileId); commit(); drawPlan(); toast('Nœuds renumérotés'); }, true) },
-    P.nodes.some(n => n.file === fileId && n.lines.filter(W.isPhrase).length > 1) && { label: 'Séparer : un nœud par phrase', sub: 'Pour tout « ' + fname(file(fileId)) + ' »', icon: 'cut', fn: () => sure('Un nœud par phrase ?', 'Chaque phrase de « ' + fname(file(fileId)) + ' » prend son propre nœud. Le chapitre est ensuite rangé et renuméroté.', 'Séparer', () => { let k = 0; P.nodes.filter(n => n.file === fileId).forEach(n => { k += W.splitPhrases(P, n).length; }); W.renumber(P, fileId); W.layout(P, fileId); commit(); buildPlan(); home(); undoToast(k + ' nœuds créés'); }, true) },
+    P.nodes.some(n => n.file === fileId && n.phone == null && n.lines.filter(W.isPhrase).length > 1) && { label: 'Séparer : un nœud par phrase', sub: 'Pour tout « ' + fname(file(fileId)) + ' »', icon: 'cut', fn: () => sure('Un nœud par phrase ?', 'Chaque phrase de « ' + fname(file(fileId)) + ' » prend son propre nœud. Le chapitre est ensuite rangé et renuméroté.', 'Séparer', () => { let k = 0; P.nodes.filter(n => n.file === fileId).forEach(n => { k += W.splitPhrases(P, n).length; }); W.renumber(P, fileId); W.layout(P, fileId); commit(); buildPlan(); home(); undoToast(k + ' nœuds créés'); }, true) },
     { label: 'Écriture : ' + (P.one === false ? 'plusieurs phrases par nœud' : 'un nœud par phrase'), sub: 'Toucher pour changer', icon: 'pen', fn: () => { if (P.one === false) delete P.one; else P.one = false; commit(); toast(P.one === false ? 'Les phrases s\'ajoutent dans le même nœud' : 'Chaque nouvelle phrase crée un nœud'); } },
     P.files.length > 1 && { label: 'Supprimer « ' + fname(file(fileId)) + ' »', icon: 'trash', danger: true, fn: () => sure('Supprimer ce chapitre ?', 'Ses nœuds disparaissent du projet. Tu peux encore annuler ensuite.', 'Supprimer', () => { W.removeNodes(P, P.nodes.filter(n => n.file === fileId).map(n => n.id)); P.files = P.files.filter(f => f.id !== fileId); fileId = P.files[0].id; commit(); buildPlan(); home(); }) }]);
 }
@@ -765,6 +777,7 @@ function drawEditor(top, focus) {
   const isThr = W.threads(P).has(n.id), from = P.nodes.filter(m => W.ports(m).some(q => q.to === n.id) || W.noisesOf(m).includes(n.id) || (() => { let f = 0; W.eachLines(m, ls => ls.forEach(l => { if (l.t === 'call' && l.to === n.id) f = 1; })); return f; })());
   const body = h('div.scroll', null,
     h('div.from', null, h('span.dim.sm', null, from.length ? 'Vient de' : n.trig && (n.trig.debut || n.trig.lieu || n.trig.si) ? 'Se lance tout seul' : 'Rien n\'y mène encore'), from.map(m => h('button.chip.sm', { onclick: () => openEditor(m.id) }, h('span', { style: 'max-width:190px' }, title(m))))),
+    n.phone != null && h('div.murtag', null, icon('phone'), h('span', null, 'Messages avec'), h('button.chip.sm' + (n.phone ? '' : '.add'), { onclick: () => pickContact(n.phone, v => setContact(n, v)) }, n.phone && dot(colorOf((chr(n.phone) || {}).color)), h('span', null, n.phone ? contact(n.phone) : 'Choisir le contact'))),
     n.wall && h('div.murtag', null, icon('wave'), h('span', null, 'Derrière le mur : en gris à la lecture')),
     linesEl(n, n.lines, true),
     h('div.wvbox', null, h('span', null, 'Derrière le mur, en même temps'), h('div.chips', null, noiseChips(n, '@par'), h('button.chip.sm.add', { onclick: () => addNoise(n, '@par') }, icon('plus'), 'Bruit'), P.nodes.some(m => m.wall && m !== n) && h('button.chip.sm.add', { onclick: () => pickNode('Quel bruit ?', m => linkNoise(n, '@par', m.id), n.id) }, icon('link'), 'Existant')),
@@ -776,7 +789,7 @@ function drawEditor(top, focus) {
     n.exit === 'next' ? destEl(n, 'main') : exitEl(n),
     trigEl(n),
     h('button.btn.danger', { style: 'margin-top:10px', onclick: () => dropNode(n) }, icon('trash'), 'Supprimer ce nœud'));
-  E.classList.toggle('mur', !!n.wall);
+  E.classList.toggle('mur', !!n.wall); E.classList.toggle('tele', n.phone != null);
   E.replaceChildren(h('div.top', null,
     h('button', { onclick: closeEditor, 'aria-label': 'Retour au plan' }, icon('back')),
     h('input', { value: n.title, placeholder: title({ ...n, title: '' }), 'aria-label': 'Titre du nœud', enterkeyhint: 'done', onkeydown: e => { if (e.key === 'Enter') e.target.blur(); }, oninput: e => { n.title = e.target.value; commit(true); }, onchange: () => commit() }),
@@ -797,8 +810,9 @@ function nodeMenu(n, plan) {
   menu(title(n), [
     plan && { label: 'Ouvrir', icon: 'pen', fn: () => openEditor(n.id) },
     { label: 'Lire à partir d\'ici', icon: 'play', fn: () => { if (openId) closeEditor(); startPlay(n.id); } },
-    { label: n.wall ? 'Remettre en passage normal' : 'Passer derrière le mur', sub: n.wall ? null : 'Autre couleur sur le plan, texte en gris à la lecture', icon: 'wave', fn: () => { if (n.wall) { delete n.wall; W.unpar(P, n.id); } else n.wall = true; commit(); if (openId) drawEditor(); else drawPlan(); } },
-    n.lines.filter(W.isPhrase).length > 1 && { label: 'Un nœud par phrase', sub: 'Sépare ce nœud en ' + n.lines.filter(W.isPhrase).length, icon: 'cut', fn: () => { if (openId) closeEditor(); const made = W.splitPhrases(P, n), k = made.length; W.peers(P, n.file, n.g || '').forEach(m => { if (m.x > n.x + 40 && !made.includes(m)) m.x += k * (G.W + 110); }); commit(); drawPlan(); undoToast('Séparé en ' + (k + 1) + ' nœuds'); } },
+    n.phone != null ? { label: 'Remettre en passage normal', sub: 'Les messages restent, sans l\'écran de téléphone', icon: 'text', fn: () => { delete n.phone; commit(); if (openId) drawEditor(); } } : { label: 'Passer en conversation', sub: 'Un échange de messages, comme sur un téléphone', icon: 'phone', fn: () => toPhone(n) },
+    n.phone == null && { label: n.wall ? 'Remettre en passage normal' : 'Passer derrière le mur', sub: n.wall ? null : 'Autre couleur sur le plan, texte en gris à la lecture', icon: 'wave', fn: () => { if (n.wall) { delete n.wall; W.unpar(P, n.id); } else n.wall = true; commit(); if (openId) drawEditor(); else drawPlan(); } },
+    n.phone == null && n.lines.filter(W.isPhrase).length > 1 && { label: 'Un nœud par phrase', sub: 'Sépare ce nœud en ' + n.lines.filter(W.isPhrase).length, icon: 'cut', fn: () => { if (openId) closeEditor(); const made = W.splitPhrases(P, n), k = made.length; W.peers(P, n.file, n.g || '').forEach(m => { if (m.x > n.x + 40 && !made.includes(m)) m.x += k * (G.W + 110); }); commit(); drawPlan(); undoToast('Séparé en ' + (k + 1) + ' nœuds'); } },
     plan && W.peers(P, n.file, gid).length > 1 && { label: 'Grouper à partir d\'ici', sub: 'Tu peux aussi couper ou copier la série', icon: 'box', fn: () => startSel(n.id) },
     plan && W.peers(P, n.file, gid).some(o => !o.lines) && { label: 'Mettre dans un groupe', sub: 'Ou fais-le glisser dessus', icon: 'go', fn: () => menu('Quel groupe ?', W.peers(P, n.file, gid).filter(o => !o.lines).map(g => ({ label: g.name, icon: 'box', fn: () => { W.moveInto(P, n, g.id); commit(); undoToast('Rangé dans « ' + g.name + ' »'); } }))) },
     plan && gid && { label: 'Sortir du groupe', icon: 'back', fn: () => { W.moveOut(P, n); commit(); drawPlan(); undoToast('Nœud sorti du groupe'); } },
@@ -826,8 +840,9 @@ function nextPhrase(n, l) {
   P.nodes.splice(P.nodes.indexOf(n) + 1, 0, m); free(m); commit(); openEditor(m.id); drawEditor(true, l.id);
 }
 function insert(lines, i, type) {
-  const n = node(openId), main = lines === n.lines, put = l => { if (P.one !== false && main && W.isPhrase(l) && i === lines.length && lines.some(W.isPhrase)) return nextPhrase(n, l); lines.splice(i, 0, l); redraw(l.id); };
+  const n = node(openId), main = lines === n.lines, put = l => { if (P.one !== false && n.phone == null && main && W.isPhrase(l) && i === lines.length && lines.some(W.isPhrase)) return nextPhrase(n, l); lines.splice(i, 0, l); redraw(l.id); };
   if (type === 'say') { const tr = main && i === lines.length ? trail(n) : null, who = (tr ? prevSpeaker(tr, tr.length) : prevSpeaker(lines, i)) || (P.chars[0] || {}).id; if (who) return put(W.newLine('say', { who, expr: '', text: '' })); return newChar(id => put(W.newLine('say', { who: id, expr: '', text: '' }))); }
+  if (type === 'tin' || type === 'tout') return put(W.newLine('tel', { dir: type === 'tin' ? 'in' : 'out', who: n.phone, text: '' }));
   if (type === 'nar') return put(W.newLine('say', { who: '', expr: '', text: '' }));
   if (type === 'act') return pickAct('', act => { const a = P.acts.find(x => x.id === act); const fin = who => put(W.newLine('act', { act, who })); if ((a.code || '{perso}').includes('{perso}')) pickChar('', fin, W.needsWho(a) ? '' : 'Personne en particulier'); else fin(''); });
   if (type === 'jalon') return pickFlag('', name => put(W.newLine('jalon', { name, op: '=', val: 'vrai' })));
@@ -842,7 +857,7 @@ const others = (lines, i) => menu('Ajouter une ligne', TYPES.slice(3).map(t => (
 const anyLine = (lines, i) => menu('Insérer ici', TYPES.map(t => ({ label: t[1], sub: t[2], icon: t[3] || { say: 'bub', nar: 'text', act: 'play' }[t[0]], fn: () => insert(lines, i, t[0]) })));
 function linesEl(n, lines, main) {
   return h('div', null, lines.map((l, i) => [i || !main ? (i ? h('button.gap', { onclick: () => anyLine(lines, i), 'aria-label': 'Insérer une ligne ici' }, icon('plus')) : null) : h('button.gap', { onclick: () => anyLine(lines, 0), 'aria-label': 'Insérer une ligne ici' }, icon('plus')), lineEl(n, lines, l, i)]),
-    h('div.adds', null, TYPES.slice(0, 3).map(t => h('button.chip.add' + (main ? '' : '.sm'), { onclick: () => insert(lines, lines.length, t[0]) }, icon('plus'), n.wall && t[0] === 'nar' ? 'Bruit' : t[1])), h('button.chip.add' + (main ? '' : '.sm'), { onclick: () => others(lines, lines.length) }, 'Autre…')));
+    h('div.adds', null, (n.phone != null ? [['tin', 'Reçu'], ['tout', 'Envoyé'], TYPES[1]] : TYPES.slice(0, 3)).map(t => h('button.chip.add' + (main ? '' : '.sm'), { onclick: () => insert(lines, lines.length, t[0]) }, icon('plus'), n.wall && t[0] === 'nar' ? 'Bruit' : t[1])), h('button.chip.add' + (main ? '' : '.sm'), { onclick: () => others(lines, lines.length) }, 'Autre…')));
 }
 const refName = t => t[0] === 'l' ? placeName(t.slice(2)) : (chr(t.slice(2)) || {}).name, refDot = t => t[0] === 'l' ? (() => { const i = icon('pin'); i.style.color = refTint(t); return i; })() : dot(colorOf((chr(t.slice(2)) || {}).color));
 const refOk = t => t[0] === 'l' ? P.places.includes(t.slice(2)) : !!chr(t.slice(2));
@@ -927,12 +942,13 @@ function lineEl(n, lines, l, i) {
   const enter = e => {
     if (e.isComposing) return;
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const k = lines.indexOf(l) + 1;
+      if (n.phone != null) { if (l.t === 'tel' && !l.text.trim()) return; const m = l.t === 'tel' ? W.newLine('tel', { dir: l.dir === 'out' ? 'in' : 'out', who: n.phone, text: '' }) : W.newLine('say', { who: '', expr: '', text: '' }); lines.splice(k, 0, m); return redraw(m.id); }
       if (P.one !== false && lines === n.lines && !lines.slice(k).some(W.isPhrase)) { const tr = trail(n); return nextPhrase(n, W.newLine('say', { who: l.who ? prevOther(tr, tr.length) : '', expr: '', text: '' })); }
       const who = l.who ? prevOther(lines, k) : ''; const m = W.newLine('say', { who, expr: '', text: '' }); lines.splice(k, 0, m); redraw(m.id); }
     if (e.key === 'Backspace' && !e.target.value) {
       e.preventDefault();
       const back = P.nodes.filter(m => W.ports(m).some(q => q.to === n.id));
-      if (P.one !== false && lines === n.lines && lines.length === 1 && back.length === 1 && n.exit === 'next' && !n.par) { W.dropNode(P, n); commit(); openEditor(back[0].id); const z = back[0].lines.filter(W.isPhrase).pop(); if (z) drawEditor(false, z.id); return; }
+      if (P.one !== false && n.phone == null && lines === n.lines && lines.length === 1 && back.length === 1 && n.exit === 'next' && !n.par) { W.dropNode(P, n); commit(); openEditor(back[0].id); const z = back[0].lines.filter(W.isPhrase).pop(); if (z) drawEditor(false, z.id); return; }
       del();
     }
   };
@@ -956,6 +972,9 @@ function lineEl(n, lines, l, i) {
     body = h('div.fields', null, Object.keys(l.ax).map(k => h('div.step', null, h('span', null, W.AXES[k]), h('button', { onclick: () => st(k, -.05), 'aria-label': 'Moins' }, '−'), h('b', null, (l.ax[k] > 0 ? '+' : '') + String(l.ax[k]).replace('.', ',')), h('button', { onclick: () => st(k, .05), 'aria-label': 'Plus' }, '+'), Object.keys(l.ax).length > 1 && h('button', { onclick: () => { delete l.ax[k]; redraw(); }, 'aria-label': 'Retirer', style: 'font-size:16px;color:var(--dim)' }, '✕'))));
   } else if (l.t === 'wait') {
     head = [h('span.who.soft', null, 'Pause'), h('input', { value: String(l.sec).replace('.', ','), inputmode: 'decimal', 'data-f': l.id, style: 'width:84px;text-align:center', 'aria-label': 'Secondes', oninput: e => { l.sec = Math.max(0, parseFloat(e.target.value.replace(',', '.')) || 0); commit(true); } }), h('span.dim', { style: 'padding-left:8px' }, 'secondes')];
+  } else if (l.t === 'tel' && n.phone != null) {
+    const out = l.dir === 'out';
+    return h('div.ln.sms' + (out ? '.out' : ''), null, h('div.hdl', null, h('button.who.soft', { onclick: () => { l.dir = out ? 'in' : 'out'; redraw(l.id); }, 'aria-label': out ? 'Envoyé, toucher pour passer en reçu' : 'Reçu, toucher pour passer en envoyé' }, out ? 'Envoyé' : contact(l.who || n.phone), icon('loop')), more), linkArea(n, l, 'Message…', { 'data-f': l.id, enterkeyhint: 'enter', onkeydown: enter }), cmt);
   } else if (l.t === 'tel') {
     head = [h('button.who.soft', { onclick: () => { l.dir = l.dir === 'out' ? 'in' : 'out'; redraw(); } }, l.dir === 'out' ? 'Envoie à' : 'Reçoit de', icon('loop')), h('button.chip.sm', { onclick: () => pickStr('Quel contact ?', 'contacts', l.who, v => { l.who = v; redraw(l.id); }, 'contact') }, h('span', null, l.who || 'contact'))];
     body = linkArea(n, l, 'Message…', { 'data-f': l.id });
@@ -998,14 +1017,16 @@ function exitEl(n) {
         i > 0 && !b.sinon && { label: 'Monter', icon: 'up', fn: () => { B.splice(i, 1); B.splice(i - 1, 0, b); redraw(); } },
         i < last && { label: 'Descendre', icon: 'dn', fn: () => { B.splice(i, 1); B.splice(i + 1, 0, b); redraw(); } },
         kind !== 'cond' && !b.cond && { label: 'Afficher sous condition', icon: 'cond', fn: () => { showAll[b.id] = 1; redraw(); } },
+        kind === 'choix' && n.phone != null && { label: b.mute ? 'Envoyer comme message' : 'Ne pas envoyer comme message', sub: b.mute ? 'Le texte part dans la conversation' : 'Pour une action, comme « Ignorer »', icon: 'bub', fn: () => { if (b.mute) delete b.mute; else b.mute = true; redraw(); } },
         kind === 'bulles' && { label: 'Réglages de la bulle', sub: 'Taille, durée, chance, zone…', icon: 'pen', fn: () => bubbleOpts(b) },
         !b.sinon && { label: 'Supprimer', icon: 'trash', danger: true, fn: () => { B.splice(i, 1); redraw(); } }]) }, icon('more'));
       return h('div.br', null,
         kind === 'cond' ? h('div.t', null, h('b', { style: 'flex:1;padding-left:2px' }, b.sinon ? 'Sinon' : i ? 'Sinon si' : 'Si'), !b.sinon && opt)
           : h('div.t', null, kind === 'choix' && h('button', { 'aria-label': 'Couleur du choix', onclick: () => pick('Couleur du choix', [['blanc', 'Blanc'], ['rose', 'Rose'], ['bleu', 'Bleu']].map(([k, t]) => ({ id: k, name: t, color: W.TINTS[k] })), b.tint || 'blanc', v => { if (v === 'blanc') delete b.tint; else b.tint = v; redraw(); }) }, h('i.dot.big', { style: 'background:' + (W.TINTS[b.tint] || W.TINTS.blanc) })),
-            kind === 'bulles' && h('button', { 'aria-label': 'Couleur de la bulle', onclick: () => pick('Type de pensée', [['gris', 'Neutre'], ['bleu', 'Choix positif'], ['rouge', 'Choix négatif'], ['rose', 'Pensée intrusive']].map(([k, t]) => ({ id: k, name: t, color: W.BUBBLES[k] })), b.color, v => { b.color = v; redraw(); }) }, h('i.dot', { style: 'margin:0;width:20px;height:20px;background:' + (W.BUBBLES[b.color] || W.BUBBLES.gris) })), area('.story', b.text, kind === 'choix' ? 'Option ' + (i + 1) : 'Pensée ' + (i + 1), v => { b.text = v.replace(/\n/g, ' '); }, { 'data-f': b.id, enterkeyhint: 'enter', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); const m = W.newBranch(); B.splice(i + 1, 0, m); redraw(m.id); } } }), opt),
+            kind === 'bulles' && h('button', { 'aria-label': 'Couleur de la bulle', onclick: () => pick('Type de pensée', [['gris', 'Neutre'], ['bleu', 'Choix positif'], ['rouge', 'Choix négatif'], ['rose', 'Pensée intrusive']].map(([k, t]) => ({ id: k, name: t, color: W.BUBBLES[k] })), b.color, v => { b.color = v; redraw(); }) }, h('i.dot', { style: 'margin:0;width:20px;height:20px;background:' + (W.BUBBLES[b.color] || W.BUBBLES.gris) })), area('.story', b.text, kind === 'choix' ? (n.phone != null ? 'Réponse ' : 'Option ') + (i + 1) : 'Pensée ' + (i + 1), v => { b.text = v.replace(/\n/g, ' '); }, { 'data-f': b.id, enterkeyhint: 'enter', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); const m = W.newBranch(); B.splice(i + 1, 0, m); redraw(m.id); } } }), opt),
         kind === 'cond' && !b.sinon && condEl(b.cond, v => { b.cond = v; }),
         kind !== 'cond' && (b.cond || showAll[b.id]) && h('div.sub', null, h('div.dim.sm', { style: 'padding-bottom:4px' }, 'Visible seulement si'), condEl(b.cond, v => { b.cond = v; })),
+        kind === 'choix' && n.phone != null && b.mute && h('div.dim.sm', { style: 'padding:4px 2px' }, 'Action : n\'est pas envoyée comme message'),
         b.opts && h('button.lnk', { onclick: () => bubbleOpts(b) }, icon('pen'), b.opts),
         b.lines.length ? h('div.sub', null, linesEl(n, b.lines)) : h('button.lnk', { onclick: () => anyLine(b.lines, 0) }, icon('plus'), kind === 'cond' ? 'Lignes ou effets' : 'Effets de ce choix'),
         destEl(n, b.id));
@@ -1149,17 +1170,17 @@ function drawPlay(stay) {
   if (!play) return $('#view').replaceChildren(readHome());
   try { localStorage.setItem(readKey(), JSON.stringify({ id: play.id, inputs: play.inputs })); } catch (e) {}
   const old = $('.read'), y = old ? old.scrollTop : 0;
-  const { ps, pick, live } = scene(play, details);
+  const { ps, tops, pick, live } = scene(play, details);
   const back = () => { play.inputs.pop(); play.rev = null; replay(); }, again = () => { play.inputs = []; play.fresh = true; replay(); };
   const w = play.wait, todo = play.S.todo;
-  const end = w ? h('div.choices', null, w.bub && h('div.dim.sm', { style: 'padding-bottom:8px' }, 'Pensées'),
-      w.opts.map((o, i) => h('button.opt' + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : '') + (o.tint ? '.t-' + o.tint : ''), { onclick: () => { pickOpt(play, i); drawPlay(); } }, h('span', null, inked(o.text)))))
+  const end = w ? h('div.choices' + (w.ph ? '.reply' : ''), null, w.ph && h('div.dim.sm', null, 'Répondre à ' + contact(w.ph)), w.bub && h('div.dim.sm', { style: 'padding-bottom:8px' }, 'Pensées'),
+      w.opts.map((o, i) => h('button.opt' + (w.ph && o.mute ? '.act' : '') + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : '') + (o.tint ? '.t-' + o.tint : ''), { onclick: () => { pickOpt(play, i); drawPlay(); } }, h('span', null, inked(o.text)))))
     : h('div.choices.stack', null, h('p.endw', null, todo ? 'La suite est à écrire' : 'Fin'),
       todo && h('button.btn', { onclick: () => openEditor(play.S.at) }, icon('pen'), 'Écrire la suite'),
       play.inputs.length > 0 && h('button.btn' + (todo ? '.alt' : ''), { onclick: back }, 'Changer le dernier choix'),
       h('button.btn.alt', { onclick: again }, 'Relire depuis le début'));
   const btn = (i, t, fn, off) => h('button', { onclick: fn, 'aria-label': t, disabled: off }, icon(i));
-  const pg = h('div.page.read', null, h('div.log', null, ps), live, end);
+  const pg = h('div.page.read', null, h('div.log', null, tops), live, end);
   $('#view').replaceChildren(h('div.rbar', null,
     btn('x', 'Quitter la lecture', () => { play = null; drawPlay(); }), h('span', null, title(node(play.S.at))),
     btn('undo', 'Revenir au choix précédent', back, !play.inputs.length),
@@ -1170,7 +1191,7 @@ function drawPlay(stay) {
       { label: 'Voir ce nœud sur le plan', icon: 'plan', fn: () => { const n = node(play.S.at); view = 'plan'; fileId = n.file; paint(true); goTo(n); } },
       { label: 'Partager en lecture', icon: 'out', fn: shareRead },
       { label: 'Relire depuis le début', icon: 'loop', fn: again }]))), pg);
-  pg.scrollTop = stay ? y : pick ? pick.offsetTop - 60 : 0;
+  pg.scrollTop = stay ? y : pick ? pick.getBoundingClientRect().top - pg.getBoundingClientRect().top - (pick.closest('.phone') ? 160 : 60) : 0;
   const from = revealFrom(play, ps, pick); if (from >= 0) reveal(play, pg, ps, [live, end], from);
 }
 

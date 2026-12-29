@@ -42,20 +42,27 @@ function typeOut(el, done) {
 function reveal(play, pg, ps, tail, from) {
   const S = play.S, ok = () => pg.isConnected && play.S === S, soft = e => e.classList.contains('par') || e.classList.contains('fx') || e.classList.contains('did');
   let cur = from - 1, typing = null, T = 0, over = false; const len = e => e.textContent.length, next = i => { for (i++; i < ps.length; i++) if (ps[i]) return i; return -1; };
-  ps.slice(from).forEach(e => { if (e) e.hidden = true; }); tail.forEach(e => { if (e) e.hidden = true; }); pg.classList.add('prog');
+  const vis = e => { e.hidden = false; const c = e.closest('.phone'); if (c) c.hidden = false; }, msg = e => !!e && e.classList.contains('msg');
+  ps.slice(from).forEach(e => { if (e) e.hidden = true; }); pg.querySelectorAll('.phone').forEach(c => { if (![...c.lastChild.children].some(e => !e.hidden)) c.hidden = true; }); tail.forEach(e => { if (e) e.hidden = true; }); pg.classList.add('prog');
   const more = h('div.more', { 'aria-hidden': 'true' }), bAuto = h('button', { 'aria-pressed': String(mode.auto), onclick: () => { setMode({ auto: !mode.auto }); bAuto.setAttribute('aria-pressed', String(mode.auto)); if (!typing) settle(); } }, 'Auto');
   const bar = h('div.vn', null, bAuto, h('button', { onclick: () => { while (!over) flush(); } }, 'Tout afficher')); pg.after(bar);
-  const see = (e, at) => { const y = e.offsetTop + e.offsetHeight - pg.clientHeight * at; if (y > pg.scrollTop) pg.scrollTo({ top: y, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
+  const see = (e, at) => { const y = pg.scrollTop + e.getBoundingClientRect().bottom - pg.getBoundingClientRect().top - pg.clientHeight * at; if (y > pg.scrollTop) pg.scrollTo({ top: y, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
   const finish = () => { if (over) return; over = true; clearTimeout(T); play.rev = null; more.remove(); bar.remove(); pg.classList.remove('prog'); pg.removeEventListener('click', tap); tail.forEach(e => { if (e) e.hidden = false; }); const e = tail[tail.length - 1]; if (e) see(e, .97); };
   /* Ce qui suit une phrase finie : un bruit arrive seul, le récit attend un appui (ou l'Auto). */
   const settle = () => {
     clearTimeout(T); if (over) return; const n = next(cur), e = ps[cur]; if (n < 0) { T = setTimeout(() => ok() && finish(), cur < from ? 0 : e.classList.contains('par') ? 700 : 350); return; }
-    const own = soft(ps[n]), wait = own ? (e && e.classList.contains('par') ? 500 + 20 * len(e) : 450) : WAIT + WAITC * (e ? len(e) : 0);
+    const chat = msg(ps[n]) && !!e && !!e.closest('.phone') && e.closest('.phone') === ps[n].closest('.phone') && (msg(e) || e.classList.contains('sys') || e.classList.contains('par')), own = soft(ps[n]) || chat || (e && e === ps[cur] && ps[n].classList.contains('sys')), wait = chat ? (ps[n].classList.contains('out') ? Math.min(2000, 700 + 22 * len(ps[n])) : 450 + 12 * len(e)) : own ? (e && e.classList.contains('par') ? 500 + 20 * len(e) : 450) : WAIT + WAITC * (e ? len(e) : 0);
     more.classList.toggle('on', !own); if (cur < from && play.rev == null) return show(n); if (own || mode.auto) T = setTimeout(() => { if (!ok()) return; document.hidden ? settle() : show(n); }, wait);
   };
-  const show = i => { clearTimeout(T); more.classList.remove('on'); cur = i; const e = ps[i]; e.hidden = false; e.after(more); see(e, .66); play.rev = i + 1; if (e.classList.contains('fx')) return settle(); let sync = true; const end = typeOut(e, () => { typing = null; if (!sync) settle(); }); sync = false; if (e.querySelector('[style*="hidden"]')) typing = end; else settle(); };
+  const show = i => { clearTimeout(T); more.classList.remove('on'); cur = i; const e = ps[i]; vis(e); (e.closest('.phone') || e).after(more); play.rev = i + 1;
+    if (msg(e)) {      // message : les trois points d'abord s'il est reçu, puis la bulle entière
+      if (e.classList.contains('out') || matchMedia('(prefers-reduced-motion: reduce)').matches) { see(e, .7); return settle(); }
+      const d = h('p.msg.in.tail.dots', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i')); e.hidden = true; e.before(d); see(d, .7);
+      const fin = () => { clearTimeout(T); d.remove(); typing = null; e.hidden = false; see(e, .7); settle(); }; typing = fin; T = setTimeout(() => ok() && fin(), Math.min(2200, 700 + 22 * len(e))); return;
+    }
+    see(e, .66); if (e.classList.contains('fx') || e.classList.contains('sys')) return settle(); let sync = true; const end = typeOut(e, () => { typing = null; if (!sync) settle(); }); sync = false; if (e.querySelector('[style*="hidden"]')) typing = end; else settle(); };
   /* Montre d'un coup l'élément en cours ou le suivant, sans l'écrire. */
-  const flush = () => { clearTimeout(T); if (typing) { const f = typing; typing = null; f(); clearTimeout(T); } const n = next(cur); if (n < 0) return finish(); cur = n; ps[n].hidden = false; ps[n].after(more); play.rev = n + 1; };
+  const flush = () => { clearTimeout(T); if (typing) { const f = typing; typing = null; f(); clearTimeout(T); } const n = next(cur); if (n < 0) return finish(); cur = n; vis(ps[n]); (ps[n].closest('.phone') || ps[n]).after(more); play.rev = n + 1; };
   const tap = ev => {
     if (ev && ev.target.closest('button,.log.live')) return; if (!ok() || over) return;
     if (typing && !soft(ps[cur])) return typing();
@@ -105,8 +112,11 @@ function lineText(l) {
 }
 /** Nom affiché : le titre s'il y en a un, sinon « Intro.002 ». */
 const title = n => n.title || (n.label || 'Sans titre').replace(/^./, c => c.toUpperCase());
+/** Nom d'un contact du téléphone : le personnage s'il existe, sinon l'identifiant mis en forme. */
+const contact = id => (chr(id) || { name: pretty(id || 'Contact') }).name;
 /** Premiers mots du nœud, pour le reconnaître dans une liste. */
 function snippet(n) {
+  if (n.phone != null) { const l = n.lines.find(x => x.t === 'tel' && plain(x.text)); if (l) return (l.dir === 'out' ? 'Envoyé : ' : 'Reçu : ') + plain(l.text); }
   const l = n.lines.find(x => x.t === 'say' && plain(x.text)) || n.lines.find(x => x.t !== 'note');
   if (l) return lineText(l);
   const b = n.exit !== 'next' && n.branches.find(x => x.text || x.cond);
@@ -130,7 +140,7 @@ function* run(id, S) {
       else if (l.t === 'jalon' && l.name) { const v = val(l.val || 'vrai', true), o = S.f[l.name]; S.f[l.name] = l.op === '+=' ? (+o || 0) + +v : l.op === '-=' ? (+o || 0) - +v : v; yield { k: 'fx', text: l.name + ' = ' + (S.f[l.name] === true ? 'vrai' : S.f[l.name] === false ? 'faux' : S.f[l.name]) }; }
       else if (l.t === 'emo') { for (const a in l.ax) S.ax[a] = Math.max(-1, Math.min(1, Math.round((S.ax[a] + l.ax[a]) * 1000) / 1000)); yield { k: 'fx', text: lineText(l) }; }
       else if (l.t === 'lieu') { S.lieu = l.place; yield { k: 'fx', text: lineText(l) }; }
-      else if (l.t === 'call') { if (node(l.to)) { const w = S.wall, a = S.at; S.stack.push(a); const r = yield* run(l.to, S); S.stack.pop(); S.wall = w; S.at = a; if (r === 'fin') return 'fin'; } }
+      else if (l.t === 'call') { if (node(l.to)) { const w = S.wall, a = S.at, f = S.phone; S.stack.push(a); const r = yield* run(l.to, S); S.stack.pop(); S.wall = w; S.at = a; S.phone = f; if (r === 'fin') return 'fin'; } }
       else if (l.t === 'act') yield { k: 'act', who: l.who, text: lineText(l) };
       else if (l.t === 'tel') yield { k: 'tel', out: l.dir === 'out', who: l.who, text: fill(l.text), tags: l.tags };
       else if (l.t === 'raw') { const m = /^\s*mur\s+\S+\s+"((?:[^"\\]|\\.)*)"[^\n]*$/i.exec(l.text); yield m ? { k: 'son', text: plain(fill(m[1])) } : { k: 'fx', text: l.text }; }
@@ -160,7 +170,7 @@ function* run(id, S) {
   while (true) {
     const n = node(cur); if (!n) { S.todo = true; return 'fin'; }
     if (++guard > 500) { yield { k: 'fx', text: 'Boucle sans fin entre des nœuds : test arrêté.' }; return 'fin'; }
-    S.f['vu.' + n.label] = true; S.at = n.id; S.wall = !!n.wall; S.done.add(n.id);
+    S.f['vu.' + n.label] = true; S.at = n.id; S.wall = !!n.wall; S.phone = n.phone || null; S.done.add(n.id);
     for (const x of n.after || []) if (node(x)) yield { k: 'sync', x, incl: true };
     yield* fire(n.par, n.id);
     if ((yield* lines(n.lines)) === 'fin') return 'fin';
@@ -172,10 +182,10 @@ function* run(id, S) {
       while (to === undefined) {
         guard = 0;
         const vis = n.branches.filter(b => !b.cond || !b.cond.trim() || val(b.cond, false));
-        const opts = vis.map(b => ({ text: plain(fill(b.text)) || '…', seen: seen.has(b), tint: n.exit === 'choix' ? (W.TINTS[b.tint] ? b.tint : 'blanc') : W.BUBBLES[b.color] ? b.color : 'gris' }));
+        const opts = vis.map(b => ({ text: plain(fill(b.text)) || '…', seen: seen.has(b), mute: b.mute, tint: n.exit === 'choix' ? (W.TINTS[b.tint] ? b.tint : 'blanc') : W.BUBBLES[b.color] ? b.color : 'gris' }));
         if (n.exit === 'bulles' && (n.dur || !vis.length)) opts.push({ text: 'Laisser passer le temps', wait: 1 });
         if (!opts.length) { yield { k: 'fx', text: 'Aucune option disponible.' }; return 'fin'; }
-        const i = yield { k: 'choice', opts, bub: n.exit === 'bulles' }, b = vis[i];
+        const i = yield { k: 'choice', opts, bub: n.exit === 'bulles', ph: (n.exit === 'choix' && n.phone) || null }, b = vis[i];
         if (!b) { to = n.to; break; }
         seen.add(b);
         if ((yield* lines(b.lines)) === 'fin') return 'fin';
@@ -265,7 +275,7 @@ function flow(play, input) {
   let r = play.it.next(input), mark = play.log.length;
   while (!r.done && r.value.k !== 'choice') {
     if (r.value.k === 'sync') { r = play.it.next(sync(play, r.value)); continue; }
-    play.log.push({ ...r.value, w: S.wall }); mark = play.log.length; if (seen(r.value.k)) pump(); r = play.it.next();
+    play.log.push({ ...r.value, w: S.wall, ph: S.wall ? null : S.phone || (r.value.k === 'tel' ? r.value.who : null) }); mark = play.log.length; if (seen(r.value.k)) pump(); r = play.it.next();
   }
   if (r.done) S.end = true;
   if (r.done) for (let i = 0; i < 400 && S.threads.length; i++) pump();      // à la fin, les bruits en cours se terminent
@@ -285,20 +295,32 @@ function scene(play, details) {
   const next = () => { clearTimeout(T); if (el.isConnected && play.S === S && play.wait && step(play)) { draw(); arm(); } };
   draw(); arm(); requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; }); return s;
 }
-function choose(play, i) { play.log.push({ k: 'pick', text: play.wait.opts[i].text, tint: play.wait.opts[i].tint }); flow(play, i); }
+function choose(play, i) { const o = play.wait.opts[i]; play.log.push({ k: 'pick', text: o.text, tint: o.tint, ph: play.wait.ph, mute: o.mute || o.wait }); flow(play, i); }
 /** Le récit en éléments affichables ; `pick` est le dernier choix fait. */
 function story(log, details, live) {
   const name = id => (chr(id) || { name: id }).name, col = id => dot(colorOf((chr(id) || {}).color));
   let who = null, pick = null;
   let wall = false, par = false;
   let told = new Set();      // une répétition n'est écrite qu'une fois entre deux phrases du récit
-  const ps = log.map(e => {
+  /* Les messages qui se suivent avec un même contact partagent un écran de téléphone ; un bruit entendu au milieu s'y glisse. */
+  const tops = []; let box = null, bc = null, run = null;
+  const place = (e, el, i) => {
+    let c = e.ph; if (e.par) { const n = log.slice(i + 1).find(x => !x.par && x.k !== 'fx'); c = box && n && n.ph === bc ? bc : null; if (!c && log.slice(i + 1).every(x => x.par)) c = null; }
+    if (!el) return; if (!c) { box = bc = run = null; tops.push(el); return; }
+    if (c !== bc) { bc = c; run = null; box = h('div.msgs'); tops.push(h('div.phone', null, h('div.ph-top', null, h('span.av', { style: 'background:' + colorOf((chr(c) || {}).color) }, contact(c).slice(0, 1).toUpperCase()), h('b', null, contact(c))), box)); }
+    if (el.classList.contains('msg')) { const side = el.classList.contains('out') ? 'out' : 'in'; if (run && run.side === side) run.el.classList.remove('tail'); el.classList.add('tail'); run = { side, el }; } else run = null;
+    box.append(el);
+  };
+  const ps = log.map((e, i) => { const el = para(e); place(e, el, i); return el; });
+  function para(e) {
     if (!e.par) told = new Set(); else if (e.rep && !live && told.has(e.text)) return null; else told.add(e.text);
     if (!e.w !== !wall || !e.par !== !par) { who = null; wall = !!e.w; par = !!e.par; }
     const same = who; who = null; const el = line(e, same); if (el && e.k !== 'pick' && (e.w || e.k === 'son')) el.classList.add('mur'); if (el && e.par) el.classList.add('par'); if (el && e.rep) el.classList.add('rep'); return el;
-  });
+  }
   function line(e, same) {
     if (e.k === 'say') { who = e.who || null; return h('p.story', null, e.who && same !== e.who && h('span.sp', null, col(e.who), nameEl(e.who), details && e.expr && h('span.dim', { style: 'font-weight:500' }, e.expr.replace(/_/g, ' '))), rich(e.text, e.tags)); }
+    if (e.k === 'pick' && e.ph) return pick = e.mute ? h('p.sys', null, e.text) : h('p.msg.out' + (e.tint && e.tint !== 'blanc' ? '.t-' + e.tint : ''), null, rich(e.text));
+    if (e.k === 'tel' && e.ph) return h('p.msg' + (e.out ? '.out' : '.in'), null, !e.out && e.who !== e.ph && h('small', null, contact(e.who)), rich(e.text, e.tags));
     if (e.k === 'pick') return pick = h('p.pick' + (e.tint ? '.t-' + e.tint : ''), null, inked(e.text));
     if (e.k === 'act') return h('p.did', null, e.who && [nameEl(e.who), ' : '], e.text);
     if (e.k === 'son') return h('p.did', null, e.text);
@@ -306,9 +328,10 @@ function story(log, details, live) {
     if (details) return h('p.fx', null, e.text);
     who = same; return null;
   }
-  return { ps, pick };
+  document.querySelector && tops.forEach(t => { const m = t.classList.contains('phone') && t.lastChild.lastElementChild; if (m && m.classList.contains('out') && m.classList.contains('msg')) m.append(h('i.st', null, 'Distribué')); });
+  return { ps, tops, pick };
 }
-return { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, pickOpt, scene, story, reveal, revealFrom };
+return { contact, h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, pickOpt, scene, story, reveal, revealFrom };
 };
 
 /* ---------- Partage en lecture ---------- */
@@ -336,9 +359,9 @@ function readable(P, start) {
     if (n.exit === 'bulles') m.dur = n.dur;
     const list = a => { const x = (a || []).map(ref).filter(Boolean); return x.length ? x : undefined; };
     if (sc.main.has(n.id)) [...W.noisesOf(n), ...(n.after || [])].forEach(x => { const o = by.has(x) && sc.head(x); if (o) ref(o.id); });
-    m.par = list(n.par); m.after = list(n.after); if (n.wall && n.loop) m.loop = { back: n.loop.back && sc.ids.has(n.loop.back) ? ref(n.loop.back) : undefined, until: n.loop.until && n.loop.until.map(x => sc.ids.has(x) ? ref(x) : '-') }; if (n.exit === 'next' || n.exit === 'bulles') m.also = list(n.also);
+    m.par = list(n.par); m.phone = n.phone || undefined; if (n.phone) chars.add(n.phone); m.after = list(n.after); if (n.wall && n.loop) m.loop = { back: n.loop.back && sc.ids.has(n.loop.back) ? ref(n.loop.back) : undefined, until: n.loop.until && n.loop.until.map(x => sc.ids.has(x) ? ref(x) : '-') }; if (n.exit === 'next' || n.exit === 'bulles') m.also = list(n.also);
     if (n.exit !== 'next') n.branches.forEach(link);
-    if (n.exit !== 'next') m.branches = n.branches.map(b => ({ text: b.text || undefined, cond: b.cond || undefined, sinon: b.sinon || undefined, color: n.exit === 'bulles' ? b.color : undefined, tint: (n.exit === 'choix' && b.tint) || undefined, lines: lines(b.lines), to: ref(b.to), also: list(b.also) }));
+    if (n.exit !== 'next') m.branches = n.branches.map(b => ({ text: b.text || undefined, cond: b.cond || undefined, sinon: b.sinon || undefined, color: n.exit === 'bulles' ? b.color : undefined, tint: (n.exit === 'choix' && b.tint) || undefined, mute: b.mute || undefined, lines: lines(b.lines), to: ref(b.to), also: list(b.also) }));
     out.push(m);
   }
   return { fil: 1, prog: mode.prog || undefined, name: P.name, start: 'n0', chars: P.chars.filter(c => chars.has(c.id)).map(c => ({ id: c.id, name: c.name, color: c.color })), acts: [...acts.values()], places: places.size ? [...places].map(x => [x, W.placeWord(P, x), (P.placeColors || {})[x]]) : undefined, nodes: out };

@@ -344,6 +344,7 @@ function writeNode(p, n, set, gs) {
   if (n.pre) out.push(...n.pre.split('\n'));
   out.push('=== ' + n.label);
   if (n.wall) out.push('# @mur');
+  if (n.phone != null) out.push('# @tel' + (n.phone ? ' ' + n.phone : ''));      // conversation par messages, avec ce contact
   if (gs && n.g) {      // les groupes sont décrits par leur premier nœud
     const def = g => { if (!g || gs.has(g.id)) return; def(groupOf(p, g.up)); gs.set(g.id, gs.size + 1); out.push('#@groupe ' + gs.get(g.id) + ' ' + Math.round(g.x) + ',' + Math.round(g.y) + (g.up ? ' <' + gs.get(g.up) : '') + ' ' + String(g.name).replace(/\s+/g, ' ').trim()); };
     def(groupOf(p, n.g)); if (gs.has(n.g)) out.push('# @groupe ' + gs.get(n.g));
@@ -367,7 +368,7 @@ function writeNode(p, n, set, gs) {
     else {
       out.push('', 'choix');
       B.forEach(b => {
-        out.push(I + '* ' + quote(b.text || '…') + (okCond(b.cond) ? ' si ' + b.cond.trim() : '') + (b.tint && TINTS[b.tint] ? '   # @' + b.tint : ''));
+        out.push(I + '* ' + quote(b.text || '…') + (okCond(b.cond) ? ' si ' + b.cond.trim() : '') + ((b.tint && TINTS[b.tint]) || b.mute ? '   #' + (TINTS[b.tint] ? ' @' + b.tint : '') + (b.mute ? ' @geste' : '') : ''));
         writeLines(p, b.lines, I + I, out, n.wall);
         out.push(I + I + goto(p, b, thr));
       });
@@ -544,6 +545,7 @@ function importFile(p, path, text) {
     body = body.filter(it => {
       if (it.comment) {
         if (/^#\s*@mur$/.test(it.comment)) { n.wall = true; return false; }
+        const ph = /^#\s*@tel(?:\s+(\S+))?$/.exec(it.comment); if (ph) { n.phone = ph[1] || ''; if (n.phone && !p.contacts.includes(n.phone)) p.contacts.push(n.phone); return false; }
         const gd = /^#@groupe (\d+) (-?\d+),(-?\d+)(?: <(\d+))?(?: (.*))?$/.exec(it.comment); if (gd) { const g = grp(gd[1]); g.x = +gd[2]; g.y = +gd[3]; if (gd[4] && gd[4] !== gd[1]) g.up = grp(gd[4]).id; if (gd[5]) g.name = gd[5]; return false; }
         const gn = /^#\s*@groupe (\d+)$/.exec(it.comment); if (gn) { n.g = grp(gn[1]).id; return false; }
         const wb = /^#\s*@boucle\s+(\S+)(?:\s*>\s*(.+))?$/.exec(it.comment); if (wb) { n.loop = {}; if (cleanLabel(wb[1]) !== n.label) n.loop.back = '#' + cleanLabel(wb[1]); if (wb[2]) n.loop.until = wb[2].trim().split(/\s+/).map(x => '#' + cleanLabel(x)); return false; }
@@ -658,8 +660,9 @@ function readOption(ctx, k, after, n) {
   const src = k.text.slice(1), tk = tokenize(src);
   const b = newBranch({ text: tk[0] && tk[0].q ? tk[0].s : '' });
   if (tk[1] && tk[1].s === 'si') b.cond = src.slice(tk[1].end).trim();
-  const tm = /^@(rose|bleu)(?:\s+|$)/.exec(k.note || ''), note = tm ? k.note.slice(tm[0].length) : k.note;
+  const tm = /^@(rose|bleu)(?:\s+|$)/.exec(k.note || ''), n0 = tm ? k.note.slice(tm[0].length) : k.note || '', gm = /^@geste(?:\s+|$)/.exec(n0), note = gm ? n0.slice(gm[0].length) : n0;
   if (tm) b.tint = tm[1];
+  if (gm) b.mute = true;
   if (note) b.lines.push(newLine('note', { text: note }));
   fillBranch(ctx, b, k.kids, after, n);
   return b;
@@ -693,7 +696,7 @@ const shownLines = n => n.lines.filter(l => l.t !== 'note' || n.lines.length ===
 /** Une carte courte montre ses phrases en entier : nombre de lignes occupées par chacune. L'interface
     fournit une mesure exacte dans G.measure. */
 G.measure = l => Math.ceil(String(l.text || '').length / 30);
-const lineRows = (n, l) => shownLines(n).length > 2 || l.t !== 'say' ? 1 : Math.max(1, Math.min(7, G.measure(l)));
+const lineRows = (n, l) => shownLines(n).length > 2 || !(l.t === 'say' || (n.phone != null && l.t === 'tel')) ? 1 : Math.max(1, Math.min(7, G.measure(l)));
 function bodyHeight(n) {
   const ls = shownLines(n), rows = ls.slice(0, G.MAXL).reduce((a, l) => a + lineRows(n, l), 0) + (ls.length > G.MAXL ? 1 : 0);
   return n.H || (rows ? rows * G.LINE + G.PAD : 0);
@@ -893,7 +896,7 @@ const isPhrase = l => l.t === 'say' || l.t === 'tel';
 function splitPhrases(p, n) {
   const seg = [[]]; let had = false;
   n.lines.forEach(l => { if (isPhrase(l)) { if (had) seg.push([]); had = true; } seg[seg.length-1].push(l); });
-  if (seg.length < 2) return [];
+  if (seg.length < 2 || n.phone != null) return [];      // une conversation reste entière
   const tail = { exit: n.exit, to: n.to, branches: n.branches, dur: n.dur, also: n.also }, made = [], loop = n.loop && { ...n.loop, back: n.loop.back || n.id }; delete n.loop; let prev = n;
   n.lines = seg[0];
   seg.slice(1).forEach((ls, i) => {
@@ -1042,6 +1045,7 @@ function check(p) {
       else if (okCond(b.cond)) cond(b.cond, b.text ? '« ' + b.text + ' »' : 'Condition ' + (i + 1));
     });
     noisesOf(n).forEach(x => { if (isRef(x)) reach.add(x); else E(n, 'Lance le bruit « ' + x.slice(1) + ' », qui n\'existe pas dans ce projet.'); });
+    if (n.phone === '') W(n, 'Cette conversation n\'a pas encore de contact.');
     if (n.wall && n.loop) { [n.loop.back, ...(n.loop.until || [])].forEach(x => { if (x && !isRef(x)) E(n, 'La boucle parle de « ' + x.slice(1) + ' », qui n\'existe pas dans ce projet.'); }); if (!thr.has(n.id)) W(n, 'Cette boucle ne joue qu\'une fois : aucun nœud ne lance ce bruit en parallèle du récit.'); }
     (n.after || []).forEach(x => { if (!isRef(x)) E(n, 'Attend le bruit « ' + x.slice(1) + ' », qui n\'existe pas dans ce projet.'); });
     ports(n).forEach(q => {
