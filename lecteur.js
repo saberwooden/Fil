@@ -72,6 +72,25 @@ function reveal(play, pg, ps, tail, from) {
   };
   pg.addEventListener('click', tap); settle();
 }
+/** Fait vivre les bulles minutées : chacune disparaît au bout de son temps, et le moment se termine au bout du sien. Le temps
+    ne passe que si les bulles sont à l'écran, et après de quoi lire ce qui vient de s'afficher. */
+function timing(play, end, fresh, go) {
+  const w = play.wait, m = w && w.mom; if (!w || !w.bub || !(m.dur || w.opts.some(o => o.life))) return;
+  const S = play.S, bs = [...end.querySelectorAll('.opt')], bar = end.querySelector('.tbar i'), wait = w.opts.findIndex(o => o.wait), timed = w.opts.filter(o => !o.wait);
+  let grace = mode.prog ? .6 : Math.min(9, .8 + fresh.reduce((a, e) => a + (e ? e.textContent.length : 0), 0) / 28), last = performance.now();
+  const show = () => {
+    w.opts.forEach((o, i) => { if (!o.life) return; const left = o.life - (m.t - o.born); bs[i].style.setProperty('--left', Math.max(0, left / o.life)); if (left <= 0 && !bs[i].disabled) { bs[i].disabled = true; bs[i].classList.add('gone'); } });
+    if (bar) bar.style.transform = 'scaleX(' + Math.max(0, 1 - m.t / m.dur) + ')';
+  };
+  const tick = now => {
+    if (!end.isConnected || play.S !== S || play.wait !== w) return;
+    const dt = Math.min(.25, (now - last) / 1000), b = end.getBoundingClientRect(); last = now;
+    if (!document.hidden && !end.hidden && b.height && b.top < innerHeight - 90 && b.bottom > 60 && !document.querySelector('.veil')) { if (grace > 0) grace -= dt; else { m.t += dt; show(); } }
+    if (wait >= 0 && (m.dur ? m.t >= m.dur : timed.length && timed.every(o => o.life && m.t - o.born >= o.life))) return go(wait);
+    requestAnimationFrame(tick);
+  };
+  show(); requestAnimationFrame(tick);
+}
 /** À partir de quel paragraphe écrire, ou -1 pour tout montrer. `play.fresh` : passage nouveau ; `play.rev` : lecture en cours. */
 function revealFrom(play, ps, pick) { const f = play.fresh; play.fresh = false; if (!mode.prog) { play.rev = null; return -1; } if (f) { play.rev = null; return pick ? ps.indexOf(pick) + 1 : 0; } return typeof play.rev === 'number' && play.rev <= ps.length ? play.rev : -1; }
 root.Lecteur = getP => {
@@ -179,13 +198,16 @@ function* run(id, S) {
     else if (n.exit === 'cond') { const b = n.branches.find(x => x.sinon || val(x.cond, false)); if (!b) return 'fin'; if ((yield* lines(b.lines)) === 'fin') return 'fin'; to = b.to; way = b; }
     else {
       to = undefined; const seen = new Set();
+      /* Horloge du moment de bulles : elle s'arrête pendant les lignes d'une bulle touchée, puis repart où elle en était. */
+      const mom = { t: 0, born: new Map(), dur: n.exit === 'bulles' && parseFloat(String(n.dur || '').replace(',', '.')) || 0 };
+      const life = b => { const o = b.opts || '', x = /(?:^|\s)duree\s*(\(.*?\))(?=\s|$)/.exec(o) || /(?:^|\s)(\d+(?:[.,]\d+)?)s(?=\s|$)/.exec(o); if (!x || n.exit !== 'bulles') return 0; const v = x[1][0] === '(' ? val(x[1], 0) : parseFloat(x[1].replace(',', '.')); return v ? Math.max(.3, +v) : 0; };
       while (to === undefined) {
         guard = 0;
         const vis = n.branches.filter(b => !b.cond || !b.cond.trim() || val(b.cond, false));
-        const opts = vis.map(b => ({ text: plain(fill(b.text)) || '…', seen: seen.has(b), mute: b.mute, tint: n.exit === 'choix' ? (W.TINTS[b.tint] ? b.tint : 'blanc') : W.BUBBLES[b.color] ? b.color : 'gris' }));
-        if (n.exit === 'bulles' && (n.dur || !vis.length)) opts.push({ text: 'Laisser passer le temps', wait: 1 });
+        const opts = vis.map(b => ({ text: plain(fill(b.text)) || '…', seen: seen.has(b), mute: b.mute, tint: n.exit === 'choix' ? (W.TINTS[b.tint] ? b.tint : 'blanc') : W.BUBBLES[b.color] ? b.color : 'gris', life: life(b), born: mom.born.has(b) ? mom.born.get(b) : (mom.born.set(b, mom.t), mom.t) }));
+        if (n.exit === 'bulles' && (n.dur || !vis.length || opts.every(o => o.life))) opts.push({ text: 'Laisser passer le temps', wait: 1 });
         if (!opts.length) { yield { k: 'fx', text: 'Aucune option disponible.' }; return 'fin'; }
-        const i = yield { k: 'choice', opts, bub: n.exit === 'bulles', ph: (n.exit === 'choix' && n.phone) || null }, b = vis[i];
+        const i = yield { k: 'choice', opts, bub: n.exit === 'bulles', mom, ph: (n.exit === 'choix' && n.phone) || null }, b = vis[i];
         if (!b) { to = n.to; break; }
         seen.add(b);
         if ((yield* lines(b.lines)) === 'fin') return 'fin';
@@ -331,7 +353,7 @@ function story(log, details, live) {
   document.querySelector && tops.forEach(t => { const m = t.classList.contains('phone') && t.lastChild.lastElementChild; if (m && m.classList.contains('out') && m.classList.contains('msg')) m.append(h('i.st', null, 'Distribué')); });
   return { ps, tops, pick };
 }
-return { contact, h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, pickOpt, scene, story, reveal, revealFrom };
+return { contact, h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, choose, pickOpt, scene, story, reveal, revealFrom, timing };
 };
 
 /* ---------- Partage en lecture ---------- */
@@ -361,7 +383,7 @@ function readable(P, start) {
     if (sc.main.has(n.id)) [...W.noisesOf(n), ...(n.after || [])].forEach(x => { const o = by.has(x) && sc.head(x); if (o) ref(o.id); });
     m.par = list(n.par); m.phone = n.phone || undefined; if (n.phone) chars.add(n.phone); m.after = list(n.after); if (n.wall && n.loop) m.loop = { back: n.loop.back && sc.ids.has(n.loop.back) ? ref(n.loop.back) : undefined, until: n.loop.until && n.loop.until.map(x => sc.ids.has(x) ? ref(x) : '-') }; if (n.exit === 'next' || n.exit === 'bulles') m.also = list(n.also);
     if (n.exit !== 'next') n.branches.forEach(link);
-    if (n.exit !== 'next') m.branches = n.branches.map(b => ({ text: b.text || undefined, cond: b.cond || undefined, sinon: b.sinon || undefined, color: n.exit === 'bulles' ? b.color : undefined, tint: (n.exit === 'choix' && b.tint) || undefined, mute: b.mute || undefined, lines: lines(b.lines), to: ref(b.to), also: list(b.also) }));
+    if (n.exit !== 'next') m.branches = n.branches.map(b => ({ text: b.text || undefined, cond: b.cond || undefined, sinon: b.sinon || undefined, color: n.exit === 'bulles' ? b.color : undefined, opts: (n.exit === 'bulles' && b.opts) || undefined, tint: (n.exit === 'choix' && b.tint) || undefined, mute: b.mute || undefined, lines: lines(b.lines), to: ref(b.to), also: list(b.also) }));
     out.push(m);
   }
   return { fil: 1, prog: mode.prog || undefined, name: P.name, start: 'n0', chars: P.chars.filter(c => chars.has(c.id)).map(c => ({ id: c.id, name: c.name, color: c.color })), acts: [...acts.values()], places: places.size ? [...places].map(x => [x, W.placeWord(P, x), (P.placeColors || {})[x]]) : undefined, nodes: out };

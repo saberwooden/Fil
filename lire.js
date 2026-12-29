@@ -3,7 +3,7 @@
 (() => {
 'use strict';
 let P = null, play = null, key = '';
-const L = window.Lecteur(() => P), { contact, h, inked, begin, pickOpt, scene, reveal, revealFrom } = L, view = document.getElementById('view');
+const L = window.Lecteur(() => P), { contact, h, inked, begin, pickOpt, scene, reveal, revealFrom, timing } = L, view = document.getElementById('view');
 const hash = s => { let a = 5381; for (let i = 0; i < s.length; i++) a = (a * 33 ^ s.charCodeAt(i)) >>> 0; return a.toString(36); };
 
 function open(d) {
@@ -22,12 +22,13 @@ function draw() {
   try { localStorage.setItem(key, JSON.stringify(play.inputs)); } catch (e) {}
   const { ps, tops, pick, live } = scene(play, false), w = play.wait;
   const back = () => { play.inputs.pop(); play.rev = null; begin(play); draw(); }, again = () => start([]);
-  const end = w ? h('div.choices' + (w.ph ? '.reply' : ''), null, w.ph && h('div.dim.sm', null, 'Répondre à ' + contact(w.ph)), w.opts.map((o, i) => h('button.opt' + (w.ph && o.mute ? '.act' : '') + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : '') + (o.tint ? '.t-' + o.tint : ''), { onclick: () => { pickOpt(play, i); draw(); } }, h('span', null, inked(o.text)))))
+  const end = w ? h('div.choices' + (w.ph ? '.reply' : ''), null, w.ph && h('div.dim.sm', null, 'Répondre à ' + contact(w.ph)), w.mom && w.mom.dur > 0 && h('div.tbar', { 'aria-hidden': 'true' }, h('i')), w.opts.map((o, i) => h('button.opt' + (o.life ? '.timed' : '') + (w.ph && o.mute ? '.act' : '') + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : '') + (o.tint ? '.t-' + o.tint : ''), { onclick: () => { pickOpt(play, i); draw(); } }, h('span', null, inked(o.text)))))
     : h('div.choices.stack', null, h('p.endw', null, play.S.todo ? 'À suivre…' : 'Fin'), play.inputs.length > 0 && h('button.btn', { onclick: back }, 'Changer le dernier choix'), h('button.btn.alt', { onclick: again }, 'Relire depuis le début'));
   const pg = h('div.page.read', null, h('div.log', null, !play.inputs.length && h('h1', { style: 'margin-bottom:20px' }, P.name), tops), live, end);
   view.replaceChildren(h('div.rbar', null, h('span', { style: 'text-align:left;padding-left:12px' }, P.name), h('button', { style: 'width:auto;padding:0 12px;font-weight:700;color:var(--accent)', onclick: () => { setMode({ prog: !mode.prog }); if (mode.prog) play.fresh = true; draw(); } }, mode.prog ? 'Tout le texte' : 'Au fil'), play.inputs.length > 0 && h('button', { style: 'width:auto;padding:0 12px;font-weight:700;color:var(--accent)', onclick: back }, 'Revenir')), pg);
   pg.scrollTop = pick ? pick.getBoundingClientRect().top - pg.getBoundingClientRect().top - (pick.closest('.phone') ? 160 : 60) : 0;
   const from = revealFrom(play, ps, pick); if (from >= 0) reveal(play, pg, ps, [live, end], from);
+  timing(play, end, ps.slice(pick ? ps.indexOf(pick) + 1 : 0), i => { pickOpt(play, i); draw(); });
 }
 function choosePage(msg) {
   const inp = h('input', { type: 'file', hidden: true, onchange: async () => {

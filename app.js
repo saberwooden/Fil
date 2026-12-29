@@ -2,7 +2,7 @@
 {
 'use strict';
 const W = window.Wall, G = W.G, NS = 'http://www.w3.org/2000/svg';
-const { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, pickOpt, scene, reveal, revealFrom, contact } = window.Lecteur(() => P);
+const { h, dot, plain, colorOf, node, chr, lineText, title, snippet, nameOf, pretty, placeWord, placeName, refTint, inked, nameEl, begin, pickOpt, scene, reveal, revealFrom, timing, contact } = window.Lecteur(() => P);
 const $ = (s, r = document) => r.querySelector(s);
 const inClaude = !!window.claude || /claudeusercontent|claude\.ai/.test(location.hostname);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -1192,8 +1192,8 @@ function drawPlay(stay) {
   const { ps, tops, pick, live } = scene(play, details);
   const back = () => { play.inputs.pop(); play.rev = null; replay(); }, again = () => { play.inputs = []; play.fresh = true; replay(); };
   const w = play.wait, todo = play.S.todo;
-  const end = w ? h('div.choices' + (w.ph ? '.reply' : ''), null, w.ph && h('div.dim.sm', null, 'Répondre à ' + contact(w.ph)), w.bub && h('div.dim.sm', { style: 'padding-bottom:8px' }, 'Pensées'),
-      w.opts.map((o, i) => h('button.opt' + (w.ph && o.mute ? '.act' : '') + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : '') + (o.tint ? '.t-' + o.tint : ''), { onclick: () => { pickOpt(play, i); drawPlay(); } }, h('span', null, inked(o.text)))))
+  const end = w ? h('div.choices' + (w.ph ? '.reply' : ''), null, w.ph && h('div.dim.sm', null, 'Répondre à ' + contact(w.ph)), w.bub && h('div.dim.sm', { style: 'padding-bottom:8px' }, 'Pensées'), w.mom && w.mom.dur > 0 && h('div.tbar', { 'aria-hidden': 'true' }, h('i')),
+      w.opts.map((o, i) => h('button.opt' + (o.life ? '.timed' : '') + (w.ph && o.mute ? '.act' : '') + (o.seen ? '.seen' : '') + (o.wait ? '.soft' : '') + (o.tint ? '.t-' + o.tint : ''), { onclick: () => { pickOpt(play, i); drawPlay(); } }, h('span', null, inked(o.text)))))
     : h('div.choices.stack', null, h('p.endw', null, todo ? 'La suite est à écrire' : 'Fin'),
       todo && h('button.btn', { onclick: () => openEditor(play.S.at) }, icon('pen'), 'Écrire la suite'),
       play.inputs.length > 0 && h('button.btn' + (todo ? '.alt' : ''), { onclick: back }, 'Changer le dernier choix'),
@@ -1212,6 +1212,7 @@ function drawPlay(stay) {
       { label: 'Relire depuis le début', icon: 'loop', fn: again }]))), pg);
   pg.scrollTop = stay ? y : pick ? pick.getBoundingClientRect().top - pg.getBoundingClientRect().top - (pick.closest('.phone') ? 160 : 60) : 0;
   const from = revealFrom(play, ps, pick); if (from >= 0) reveal(play, pg, ps, [live, end], from);
+  timing(play, end, stay ? [] : ps.slice(pick ? ps.indexOf(pick) + 1 : 0), i => { pickOpt(play, i); drawPlay(); });
 }
 
 /* ---------- Partager en lecture ---------- */
