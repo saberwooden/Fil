@@ -759,9 +759,9 @@ function level(p, fileId, lvl) {
   const refs = (l, me) => [...new Set((l || []).map(x => ref(x, me)).filter(Boolean))];
   p.nodes.forEach((n, i) => { const o = n.file === fileId && repOf(p, n, lvl); if (o && !first.has(o.id)) first.set(o.id, i); });
   peers(p, fileId, lvl).forEach(o => {
-    if (o.lines) { if (thr.has(o.id)) T.add(o.id); out.push({ ...o, src: o, to: ref(o.to), par: refs(o.par), also: refs(o.also), branches: o.branches.map(b => ({ ...b, to: ref(b.to), also: refs(b.also) })) }); return; }
+    if (o.lines) { if (thr.has(o.id)) T.add(o.id); out.push({ ...o, src: o, to: ref(o.to), par: o.par && refs(o.par), after: refs(o.after), also: refs(o.also), branches: o.branches.map(b => ({ ...b, to: ref(b.to), also: refs(b.also) })) }); return; }
     const ms = members(p, o); if (ms.length && ms.every(n => thr.has(n.id))) T.add(o.id);
-    out.push({ id: o.id, src: o, x: o.x, y: o.y, H: groupBody(p, o), lines: [], exit: 'choix', to: null, trig: ms.some(n => n.trig && n.trig.debut) ? { debut: true } : null, par: refs(ms.flatMap(noisesOf), o.id), branches: exits(p, o, thr).map((e, i) => ({ id: 'x' + i, to: ref(e.to, o.id), lines: [] })) });
+    out.push({ id: o.id, src: o, x: o.x, y: o.y, H: groupBody(p, o), lines: [], exit: 'choix', to: null, trig: ms.some(n => n.trig && n.trig.debut) ? { debut: true } : null, par: refs(ms.flatMap(noisesOf), o.id), after: refs(ms.flatMap(n => n.after || []), o.id), branches: exits(p, o, thr).map((e, i) => ({ id: 'x' + i, to: ref(e.to, o.id), lines: [] })) });
   });
   const k = o => first.has(o.id) ? first.get(o.id) : 1e9; out.sort((a, b) => k(a) - k(b)); return { items: out, thr: T };
 }
@@ -846,50 +846,43 @@ function layout(p, fileId, lvl) {
   if (lvl === undefined) return ['', ...(p.groups || []).filter(g => g.file === fileId).map(g => g.id)].forEach(l => layout(p, fileId, l));
   const { items, thr } = level(p, fileId, lvl); place(items, thr); items.forEach(i => { i.src.x = i.x; i.src.y = i.y; });
 }
+/* L'histoire avance en ligne droite : une suite garde la même hauteur, la première option d'un choix reste sur la ligne,
+   les autres partent dessous. Les bruits sont juste sous le nœud qui les lance, et calés sur ce qui les déclenche. */
 function place(all, thr) {
-  const side = new Set(all.filter(n => thr.has(n.id)));
-  const ns = side.size < all.length ? all.filter(n => !side.has(n)) : all, by = new Map(ns.map(n => [n.id, n]));
-  const incoming = new Map(ns.map(n => [n.id, 0]));
-  ns.forEach(n => ports(n).forEach(q => { if (by.has(q.to)) incoming.set(q.to, incoming.get(q.to) + 1); }));
-  /* Profondeur = plus long chemin, en ignorant les retours en arrière. */
-  const depth = new Map(), order = [], state = new Map();
-  const visit = n => {
-    state.set(n.id, 1);
-    [...ports(n)].reverse().forEach(q => { const m = by.get(q.to); if (m && !state.has(m.id)) visit(m); });
-    state.set(n.id, 2); order.unshift(n);
+  const by = new Map(all.map(n => [n.id, n])), out = new Map(), tos = n => ports(n).map(q => q.to).filter(x => by.has(x) && x !== n.id);
+  all.forEach(n => out.set(n.id, [])); const link = (a, b, w) => out.get(a).push({ to: b, w });
+  /* 1. Colonnes : le plus long chemin, sans les retours en arrière. */
+  const state = new Map(), dfs = r => { const K = [[r, 0]]; state.set(r, 1); while (K.length) { const top = K[K.length - 1], t = tos(by.get(top[0])); if (top[1] >= t.length) { state.set(top[0], 2); K.pop(); continue; } const c = t[top[1]++]; if (state.get(c) === 1) continue; link(top[0], c, 1); if (!state.has(c)) { state.set(c, 1); K.push([c, 0]); } } };
+  const inc = new Set(all.flatMap(tos)), launched = new Set(all.flatMap(noisesOf)), starts = n => n.trig && n.trig.debut ? 0 : thr.has(n.id) ? 3 : n.trig ? 1 : 2;
+  const roots = [...all.filter(n => (n.trig || !inc.has(n.id)) && !(thr.has(n.id) && launched.has(n.id)))].sort((a, b) => starts(a) - starts(b));
+  [...roots, ...all].forEach(n => { if (!state.has(n.id)) dfs(n.id); });
+  const reach = (a, b) => { const S = new Set([a]), Q = [a]; while (Q.length) { const c = Q.pop(); if (c === b) return true; out.get(c).forEach(e => { if (!S.has(e.to)) { S.add(e.to); Q.push(e.to); } }); } return false; };
+  const columns = () => { const deg = new Map(all.map(n => [n.id, 0])), col = new Map(all.map(n => [n.id, 0])); out.forEach(l => l.forEach(e => deg.set(e.to, deg.get(e.to) + 1))); const Q = all.filter(n => !deg.get(n.id)).map(n => n.id); while (Q.length) { const c = Q.shift(); out.get(c).forEach(e => { col.set(e.to, Math.max(col.get(e.to), col.get(c) + e.w)); deg.set(e.to, deg.get(e.to) - 1); if (!deg.get(e.to)) Q.push(e.to); }); } return col; };
+  /* Liens entre récit et bruits : ils calent les colonnes, sauf s'ils se contredisent ou étirent trop le plan. */
+  const tie = (a, b, w, far) => { if (!by.has(a) || !by.has(b) || a === b || reach(b, a)) return; if (!far) { const c = columns(); if (c.get(a) + w - c.get(b) > 4) return; } link(a, b, w); };
+  const head = x => !all.some(m => thr.has(m.id) && tos(m).includes(x));
+  all.forEach(n => { (n.par || []).forEach(x => { if (head(x)) tie(n.id, x, 0, true); }); ports(n).forEach(q => (holder(n, q.key).also || []).forEach(x => { if (head(x)) tie(n.id, x, 1, true); })); });
+  all.forEach(n => { noisesOf(n).forEach(x => { if (!head(x)) tie(n.id, x, 0); }); (n.after || []).forEach(x => tie(x, n.id, 1)); });
+  const col = columns();
+  /* 2. Hauteurs : on pose chaque suite d'un bloc, au plus près sous ce qui la précède. */
+  const GAP = 48, boxes = [], done = new Set(), tall = n => nodeHeight(n) + (n.loop ? 46 : 0);
+  const free = (parts, y) => { for (let go = true, k = 0; go && k < 2000; k++) { go = false; for (const p of parts) for (const b of boxes) if (b.c1 >= p.c0 && b.c0 <= p.c1 && y + p.dy < b.y1 + GAP && b.y0 < y + p.dy + p.h + GAP) { y = b.y1 + GAP - p.dy; go = true; } } return y; };
+  const lay = (first, y0) => {
+    const chain = []; for (let m = first; m && !done.has(m.id);) { chain.push(m); done.add(m.id); const nx = tos(m).map(x => by.get(x)).find(x => !done.has(x.id) && col.get(x.id) > col.get(m.id) && thr.has(x.id) === thr.has(m.id)); m = nx; }
+    const parts = []; chain.forEach((n, i) => {
+      const c = col.get(n.id); parts.push({ c0: c, c1: c, dy: 0, h: tall(n) });
+      const nx = chain[i + 1], far = nx ? col.get(nx.id) : Math.max(0, ...tos(n).map(x => done.has(x) ? col.get(x) : 0)); if (far > c + 1) parts.push({ c0: c + 1, c1: far - 1, dy: 0, h: Math.min(tall(n), 80) });      // passage du fil
+    });
+    const y = free(parts, y0); chain.forEach(n => { n.x = 40 + col.get(n.id) * STEP; n.y = Math.round(y); }); parts.forEach(p => boxes.push({ c0: p.c0, c1: p.c1, y0: y + p.dy, y1: y + p.dy + p.h }));
+    /* Les bruits d'abord, au plus près ; puis les branches, de droite à gauche : ce qui part plus tôt passe dessous. */
+    const back = [...chain].reverse(); back.forEach(n => noisesOf(n).forEach(x => { const m = by.get(x); if (m && !done.has(x) && head(x)) lay(m, y + 1); }));
+    back.forEach(n => { ports(n).forEach(q => { const m = by.get(q.to); if (m && !done.has(m.id)) lay(m, y + 1); }); });
   };
-  const roots = ns.filter(n => (n.trig && (n.trig.debut || n.trig.lieu || n.trig.si)) || !incoming.get(n.id));
-  [...roots, ...ns].forEach(n => { if (!state.has(n.id)) visit(n); });
-  const rank = new Map(order.map((n, i) => [n.id, i]));
-  order.forEach(n => { if (!depth.has(n.id)) depth.set(n.id, 0);
-    ports(n).forEach(q => { const m = by.get(q.to); if (m && rank.get(m.id) > rank.get(n.id)) depth.set(m.id, Math.max(depth.get(m.id) || 0, depth.get(n.id) + 1)); }); });
-  const cols = [];
-  order.forEach(n => { const d = depth.get(n.id); (cols[d] = cols[d] || []).push(n); });
-  cols.forEach((col, d) => {
-    if (d) {
-      const want = new Map();
-      col.forEach(n => {
-        const ys = []; ns.forEach(m => { if (depth.get(m.id) < d) ports(m).forEach(q => { if (q.to === n.id) ys.push(portY(m, q.key)); }); });
-        want.set(n.id, ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length - G.HEAD / 2 : 0);
-      });
-      col.sort((a, b) => want.get(a.id) - want.get(b.id));
-      let y = -Infinity; col.forEach(n => { n.x = 40 + d * (G.W + 110); n.y = Math.round(Math.max(want.get(n.id), y)); y = n.y + nodeHeight(n) + 36; });
-      const drift = col.reduce((a, n) => a + n.y - want.get(n.id), 0) / col.length;
-      col.forEach(n => { n.y = Math.round(n.y - drift); });
-    } else { let y = 40; col.forEach(n => { n.x = 40; n.y = y; y += nodeHeight(n) + 60; }); }
-  });
-  const top = Math.min(...ns.map(n => n.y));
-  if (ns.length) ns.forEach(n => { n.y += 40 - top; });
-  /* Bruits en parallèle : une piste horizontale par suite de bruits, sous le nœud qui la lance. */
-  const id = new Map(all.map(n => [n.id, n])), done = new Set(ns), Q = [...ns].sort((a, b) => a.x - b.x || a.y - b.y);
-  const lane = (first, x, y0) => {
-    const chain = []; let m = first; while (m && side.has(m) && !done.has(m)) { chain.push(m); done.add(m); m = id.get(m.to); }
-    const x1 = x + chain.length * STEP - 90; let y = y0;
-    done.forEach(o => { if (!chain.includes(o) && o.x < x1 && o.x + G.W > x - 20) y = Math.max(y, o.y + nodeHeight(o) + 56); });
-    chain.forEach((c, i) => { c.x = x + i * STEP; c.y = Math.round(y); }); Q.push(...chain);
-  };
-  while (Q.length) { const n = Q.shift(), y = n.y + nodeHeight(n) + 56; (n.par || []).forEach(x => { const m = id.get(x); if (m && !done.has(m)) lane(m, n.x, y); }); ports(n).forEach(q => (holder(n, q.key).also || []).forEach(x => { const m = id.get(x); if (m && !done.has(m)) lane(m, n.x + STEP, y); })); }
-  all.forEach(n => { if (!done.has(n)) lane(n, 40, 40); });
+  const alone = n => !n.par && !tos(n).length && !inc.has(n.id) && !launched.has(n.id) && !(n.after || []).length && !(n.trig && n.trig.debut), under = () => boxes.length ? Math.max(...boxes.map(b => b.y1)) + 96 : 40;
+  roots.forEach(n => { if (!done.has(n.id) && !(alone(n) && all.length > 1)) lay(n, under()); });
+  all.forEach(n => { if (!done.has(n.id) && !alone(n)) lay(n, under()); });
+  /* 3. Les nœuds sans aucun lien, en grille tout en bas. */
+  let k = 0, y = under(), low = 0; all.forEach(n => { if (done.has(n.id)) return; if (k === 5) { k = 0; y += low + GAP; low = 0; } n.x = 40 + k++ * STEP; n.y = Math.round(y); low = Math.max(low, tall(n)); });
 }
 /** « Un nœud par phrase » : chaque réplique, narration ou message prend son propre nœud. Renvoie les nouveaux. */
 const isPhrase = l => l.t === 'say' || l.t === 'tel';

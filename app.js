@@ -317,6 +317,16 @@ function curve(x1, y1, x2, y2) {
   const a = [x1, y1, x1 + d, y1 + (back ? 50 : 0), x2 - d, y2 - (back ? 50 : 0), x2, y2];
   return { d: `M${a[0]} ${a[1]}C${a.slice(2).join(' ')}`, mx: (a[0] + 3 * a[2] + 3 * a[4] + a[6]) / 8, my: (a[1] + 3 * a[3] + 3 * a[5] + a[7]) / 8 };
 }
+/** Fil entre deux cartes. Un fil long, ou qui revient en arrière, cherche un couloir libre au lieu de passer sur les cartes. */
+let blocks = [];
+function route(x1, y1, x2, y2) {
+  const back = x2 < x1 + 24; if (!back && x2 - x1 < W.STEP * .9) return curve(x1, y1, x2, y2);
+  const l = back ? x2 - 50 : x1 + 62, rr = back ? x1 + 50 : x2 - 62, B = blocks.filter(b => b.x < rr && b.x + G.W > l), ok = y => B.every(b => y < b.y - 13 || y > b.y + b.h + 13);
+  let best = null, cost = Infinity; [y1, y2, ...B.flatMap(b => [b.y - 22, b.y + b.h + 24])].forEach(y => { const c = Math.abs(y - y1) + Math.abs(y - y2); if (c < cost && ok(y)) { best = y; cost = c; } });
+  const y = best == null ? y1 : best;
+  if (back) return { d: `M${x1} ${y1}C${x1 + 58} ${y1} ${x1 + 58} ${y} ${x1} ${y}H${x2}C${x2 - 58} ${y} ${x2 - 58} ${y2} ${x2} ${y2}`, mx: x1 - 30, my: y };
+  return { d: `M${x1} ${y1}C${x1 + 42} ${y1} ${x1 + 24} ${y} ${x1 + 66} ${y}H${x2 - 66}C${x2 - 24} ${y} ${x2 - 42} ${y2} ${x2} ${y2}`, mx: x1 + 66, my: y };
+}
 /** Courbe verticale, du bas d'une carte vers le haut d'un bruit. */
 function vcurve(x1, y1, x2, y2) {
   const d = Math.max(30, Math.min(150, Math.abs(y2 - y1) * .5)), a = [x1, y1, x1, y1 + d, x2, y2 - d, x2, y2];
@@ -331,10 +341,10 @@ function rail(x1, y1, t) {
 function toRow(x1, y1, x, y) { const r = rail(x1, y1, { x, y: y - G.HEAD / 2 }); if (!/^M[^C]*$/.test(r.d)) { const d = Math.max(50, Math.min(130, Math.abs(y - y1) * .4)); return { d: `M${x1} ${y1}C${x1} ${y1 + d} ${x - d} ${y} ${x} ${y}`, mx: (4 * x1 + 3 * (x - d) + x) / 8, my: (y1 + 3 * (y1 + d) + 4 * y) / 8 }; } return r; }
 const parPoint = n => ({ x: n.x + G.W / 2, y: n.y + hOf(n) });
 function drawWires() {
-  let s = '', m = '';
+  let s = '', m = ''; blocks = W.peers(P, fileId, gid).map(o => ({ x: o.x, y: o.y, h: hOf(o) }));
   const side = (n, key, id, c) => { s += `<path class="w par" marker-end="url(#${key === '@loop' ? 'arq' : 'arp'})" d="${c.d}"/>`; m += `<g class="mid par" data-from="${n.id}" data-key="${key}" data-noise="${id}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`; };
   const wire = (n, key, a, t, hue) => {
-    const c = curve(a.x, a.y, t.x, t.y + G.HEAD / 2); s += `<path class="w" d="${c.d}"${hue ? ` style="stroke:${hue}"` : ''}/>`;
+    const c = route(a.x, a.y, t.x, t.y + G.HEAD / 2); s += `<path class="w" d="${c.d}"${hue ? ` style="stroke:${hue}"` : ''}/>`;
     m += `<g class="mid" data-from="${n}" data-key="${key}" transform="translate(${c.mx} ${c.my})"><circle class="hit" r="24"/><circle r="10"/><path d="M-4.5 0h9M0-4.5v9"/></g>`;
   };
   const tgt = (id, me) => { const t = W.isRef(id) && node(id), o = t && t.file === fileId && rep(t); return o && (o !== me || o.lines) ? o : null; }, twice = new Set(), rows = new Map();
@@ -343,15 +353,15 @@ function drawWires() {
     const o = n.file === fileId && rep(n); if (!o) return; const a = parPoint(o), own = o === n;
     const noise = (key, id) => {
       const t = tgt(id, o), k = o.id + '>' + (t && t.id); if (!t) return; const P0 = own && key !== '@par' ? { x: n.x + G.W, y: W.portY(n, key) } : null;
-      if (!t.lines) { const y = rowY(t, n.id, key, id); return side(n, key, id, P0 ? curve(P0.x, P0.y, t.x, y) : toRow(a.x, a.y, t.x, y)); }
+      if (!t.lines) { const y = rowY(t, n.id, key, id); return side(n, key, id, P0 ? route(P0.x, P0.y, t.x, y) : toRow(a.x, a.y, t.x, y)); }
       if (!own) { if (twice.has(k)) return; twice.add(k); }
-      side(n, key, id, P0 ? curve(P0.x, P0.y, t.x, t.y + G.HEAD / 2) : rail(a.x, a.y, t));
+      side(n, key, id, P0 ? route(P0.x, P0.y, t.x, t.y + G.HEAD / 2) : rail(a.x, a.y, t));
     };
     if (n.wall && n.loop) {
       (n.loop.until || []).forEach(k => { const N = node(k), f = N && N.file === fileId && rep(N); if (f && !o.lines && f !== o) { const q = parPoint(f); side(N, '@loop', n.id, toRow(q.x, q.y, o.x, rowY(o, k, '@loop', n.id))); } });
       const b = own && node(n.loop.back); if (b && b !== n && rep(b) === b) { const x0 = b.x + G.W / 2, x1 = n.x + G.W / 2, y = Math.max(...W.loopBody(P, n).map(node).filter(m => m && rep(m) === m).map(m => m.y + hOf(m))) + 28; s += `<path class="w par" marker-end="url(#arp)" d="M${x1} ${n.y + hOf(n)}V${y}H${x0}V${b.y + hOf(b) + 2}"/>`; }
     }
-    (n.after || []).forEach(id => { const t = tgt(id, o); if (t) side(n, '@after', id, curve(t.x + G.W, t.lines ? t.y + G.HEAD / 2 : rowY(t, n.id, '@after', id), o.x, o.y + G.HEAD / 2)); });
+    (n.after || []).forEach(id => { const t = tgt(id, o); if (t) side(n, '@after', id, route(t.x + G.W, t.lines ? t.y + G.HEAD / 2 : rowY(t, n.id, '@after', id), o.x, o.y + G.HEAD / 2)); });
     (n.par || []).forEach(id => noise('@par', id));
     W.ports(n).forEach(q => {
       (W.holder(n, q.key).also || []).forEach(id => noise(q.key, id));
@@ -368,9 +378,13 @@ function gestures() {
   const at = e => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   const stopLP = () => { clearTimeout(lpT); lpT = 0; };
   const bin = $('#bin'), overBin = e => { const b = bin.getBoundingClientRect(); return e.clientX > b.left - 14 && e.clientX < b.right + 14 && e.clientY > b.top - 14; };
-  const under = e => { const el = document.elementFromPoint(e.clientX, e.clientY); const c = el && el.closest('.card'); return c && c.dataset.id; };
-  stage.addEventListener('pointerdown', e => {
-    if (e.button) return;
+  const under = e => { const c = document.elementsFromPoint(e.clientX, e.clientY).map(x => x.closest('.card')).find(Boolean); return c && c.dataset.id; };
+  /* iOS oublie parfois de signaler qu'un doigt s'est levé (carte supprimée dessous, menu ouvert entre-temps). Un doigt perdu
+     ferait passer le suivant pour un deuxième, donc pour un zoom : on repart de zéro dès qu'on sait qu'il n'y en a qu'un. */
+  const forget = () => { stopLP(); if (mode === 'move' && st && st.n) { st.n.x = st.nx; st.n.y = st.ny; bin.hidden = true; } if (mode === 'link') $('#dragw').setAttribute('d', ''); pts.clear(); mode = null; };
+  let lastDown = null;
+  const down = e => {
+    if (e.button) return; if (e.isPrimary && pts.size) forget(); lastDown = e;
     const p = at(e); pts.set(e.pointerId, p); try { stage.setPointerCapture(e.pointerId); } catch (x) {}
     if (pts.size === 2) {
       stopLP(); if (mode === 'link') $('#dragw').setAttribute('d', ''); if (mode === 'move') { st.n.x = st.nx; st.n.y = st.ny; bin.hidden = true; drawPlan(); }
@@ -385,8 +399,13 @@ function gestures() {
     if (!mid && !knob && !st.key) lpT = setTimeout(() => {
       if (st.moved || (mode !== 'pan' && mode !== 'move')) return;
       mode = null; st.id ? (group(st.id) ? groupMenu(group(st.id)) : nodeMenu(node(st.id), true)) : addMenu(toWorld(p.x, p.y));
+      pts.clear();      // le menu a pris la main : ce doigt ne compte plus
     }, 480);
-  });
+  };
+  stage.addEventListener('pointerdown', down);
+  /* La liste des doigts posés que donne l'écran tactile fait foi. */
+  stage.addEventListener('touchstart', e => { if (e.touches.length === 1 && pts.size > 1 && lastDown) { forget(); down(lastDown); } }, { passive: true });
+  ['touchend', 'touchcancel'].forEach(t => addEventListener(t, e => { if (!stage.isConnected || e.touches.length) return; setTimeout(() => { if (pts.size) forget(); }, 60); }, { passive: true }));
   stage.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId)) return;
     const p = at(e); pts.set(e.pointerId, p);
@@ -411,7 +430,7 @@ function gestures() {
   const end = e => {
     if (!pts.has(e.pointerId)) return;
     const p = at(e); pts.delete(e.pointerId); stopLP();
-    if (mode === 'pinch') { if (!pts.size) mode = null; return; }
+    if (mode === 'pinch') { mode = null; const q = [...pts.values()][0]; if (q) { mode = 'pan'; st = { p: q, cx: cam.x, cy: cam.y, moved: true }; } return; }      // un doigt reste : on continue en glissant
     const m = mode, trash = m === 'move' && st.moved && e.type === 'pointerup' && overBin(e); mode = null; bin.hidden = true; bin.classList.remove('hot'); if (!m || !st) return;
     if (e.type === 'pointercancel') { if (m === 'move') { st.n.x = st.nx; st.n.y = st.ny; } return drawPlan(); }
     if (!st.moved) {
