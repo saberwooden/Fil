@@ -175,9 +175,10 @@ function* run(id, S) {
     const seen = new Set(); let c = id;
     while (true) {
       const n = node(c); if (!n || !n.wall || seen.has(c)) return;
+      if (c !== id && S.read.has(c)) return;      // le récit est déjà passé par là
       const out = yield { k: 'gate', id: c };      // boucle interrompue : on passe à ce qui la suit
       if (out) { const L = node(out); launch(L.also, null); c = L.to; continue; }
-      seen.add(c); S.heard.add(c); S.f['vu.' + n.label] = true; launch(n.par, null);
+      seen.add(c); S.heard.add(c); S.told.add(c); S.f['vu.' + n.label] = true; launch(n.par, null);
       yield* lines(n.lines.filter(l => l.t !== 'call'));
       if (n.exit === 'next' && n.loop && (yield { k: 'loop', id: n.id })) { const b = W.loopBody(getP(), n)[0]; c = S.ix.ids.has(b) ? b : n.id; seen.clear(); continue; }
       let q = n;
@@ -191,8 +192,10 @@ function* run(id, S) {
     if (++guard > 500) { yield { k: 'fx', text: 'Boucle sans fin entre des nœuds : test arrêté.' }; return 'fin'; }
     S.f['vu.' + n.label] = true; S.at = n.id; S.wall = !!n.wall; S.phone = n.phone || null; S.done.add(n.id);
     for (const x of n.after || []) if (node(x)) yield { k: 'sync', x, incl: true };
-    yield* fire(n.par, n.id);
-    if ((yield* lines(n.lines)) === 'fin') return 'fin';
+    /* Le récit entre dans une suite de bruits déjà lancée : il la reprend à son compte, chaque phrase n'est entendue qu'une fois. */
+    const told = n.wall && (yield { k: 'join', x: n.id });
+    if (!told) yield* fire(n.par, n.id);
+    if (!told && (yield* lines(n.lines)) === 'fin') return 'fin';
     let to, way = n;
     if (n.exit === 'next') to = n.to;
     else if (n.exit === 'cond') { const b = n.branches.find(x => x.sinon || val(x.cond, false)); if (!b) return 'fin'; if ((yield* lines(b.lines)) === 'fin') return 'fin'; to = b.to; way = b; }
@@ -223,7 +226,7 @@ function* run(id, S) {
 }
 /** Prépare une lecture ({ id, inputs }) et rejoue les choix déjà faits. */
 function begin(play) {
-  const S = { f: {}, ax: Object.fromEntries(Object.keys(W.AXES).map(k => [k, 0])), lieu: '', at: play.id, threads: [], heard: new Set(), done: new Set(), left: new Set(), stack: [], ix: cueIndex(play.id) };
+  const S = { f: {}, ax: Object.fromEntries(Object.keys(W.AXES).map(k => [k, 0])), lieu: '', at: play.id, threads: [], heard: new Set(), done: new Set(), told: new Set(), read: new Set(), left: new Set(), stack: [], ix: cueIndex(play.id) };
   Object.assign(play, { S, log: [], it: run(play.id, S), wait: null, over: false });
   flow(play);
   for (let k = 0; k < play.inputs.length; k++) {
@@ -271,6 +274,17 @@ function sync(play, { x, incl }) {
   if (t.gate !== x || !S.threads.includes(t)) return !!incl;
   if (incl) { t.gate = null; t.first = false; t.cur = x; while (beat(play, t, '*')); } return true;
 }
+/** Le récit arrive sur le bruit x. Vrai s'il vient d'être entendu en parallèle (on ne le redit pas) ; sinon la piste qui y
+    menait se termine ici, après avoir rattrapé ce qui le précède. Une boucle en cours, elle, continue. */
+function join(play, x) {
+  const S = play.S; if (S.told.has(x)) { S.told.delete(x); return true; } S.read.add(x);
+  for (const t of S.threads.filter(t => leads(t, x))) {
+    const k = t.ask || (t.again && t.loop); if (k && loops(S, t, k)) continue;
+    for (let i = 0; i < 400 && S.threads.includes(t) && t.gate !== x; i++) beat(play, t, x);
+    S.threads = S.threads.filter(o => o !== t);
+  }
+  return false;
+}
 /** Fait entendre une phrase d'un bruit ; faux quand il est fini ou qu'il patiente. `stop` : avance sans patienter, jusqu'à ce bruit ('*' : le suivant). */
 function beat(play, t, stop) {
   const S = play.S;
@@ -297,6 +311,7 @@ function flow(play, input) {
   let r = play.it.next(input), mark = play.log.length;
   while (!r.done && r.value.k !== 'choice') {
     if (r.value.k === 'sync') { r = play.it.next(sync(play, r.value)); continue; }
+    if (r.value.k === 'join') { r = play.it.next(join(play, r.value.x)); continue; }
     play.log.push({ ...r.value, w: S.wall, ph: S.wall ? null : S.phone || (r.value.k === 'tel' ? r.value.who : null) }); mark = play.log.length; if (seen(r.value.k)) pump(); r = play.it.next();
   }
   if (r.done) S.end = true;
